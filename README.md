@@ -1,0 +1,223 @@
+# bank-queue
+
+《算法与数据结构设计》课程设计第 6 题，银行窗口排队叫号系统。后端 Go + Gin + GORM + MySQL 8 + Redis，前端 Vue 3 + TypeScript + Element Plus。
+
+## 功能
+
+| 题目要求 | 实现 |
+| --- | --- |
+| 取号入队、按序叫号 | 定长循环队列，普通号与 VIP 号两条队列，窗口叫号按优先级出队 |
+| 窗口状态管理 | 窗口状态机 IDLE / BUSY / PAUSED，暂停与恢复带校验 |
+| 排队信息展示 | HTTP 快照接口加 WebSocket 推送，游客也能看到实时队列 |
+| VIP 插队 | 插队标记只允许使用一次，写入号票与叫号历史 |
+| 多窗口并发 | 单把互斥锁保护内存队列、Redis 号序与数据库写入 |
+| 历史记录 | 每个窗口保留最近 10 条叫号记录，环形缓冲淘汰 |
+| 数据持久化 | 号票、窗口、叫号历史、用户四张表，服务重启后恢复当天状态 |
+
+题目之外补充的能力
+
+- 双 token 鉴权，access 15 分钟，refresh 7 天，旋转时撤销整个 token family
+- RBAC 四级角色 normal / vip / teller / admin，权限每次读库
+- 令牌桶限流，登录失败计数与账号锁定
+- 管理员后台，改角色、禁用账号、加窗口、查号票
+- 取号幂等，同一 `request_id` 重复提交只落一张票
+- WebSocket 全量快照加增量补丁，事件带单调递增 version，客户端丢弃旧包
+
+## 技术栈
+
+| 层 | 选型 |
+| --- | --- |
+| HTTP | Gin |
+| ORM | GORM，`TranslateError` 打开，唯一键冲突映射成领域错误 |
+| 数据库 | MySQL 8，utf8mb4 |
+| 缓存与号序 | Redis 9 客户端，库号 1 |
+| 鉴权 | golang-jwt v5 + bcrypt |
+| 实时推送 | gorilla/websocket |
+| 配置 | Viper，读 `config/config.yaml` |
+| 前端 | Vue 3 + Vite + Pinia + Element Plus + Axios |
+| 测试 | 标准库 testing + miniredis，前端 Vitest + jsdom |
+
+## 目录结构
+
+```text
+cmd/server/          入口，装配依赖
+config/              config.yaml 与示例配置
+internal/
+  admin/             管理员业务
+  config/            配置加载、MySQL、Redis 初始化
+  domain/            领域错误与角色常量
+  middleware/        JWT、RBAC、限流、request id
+  model/             四张表的 GORM 定义
+  queue/             循环队列、窗口状态机、排队服务、号票存取
+  realtime/          WebSocket Hub 与连接
+  router/            路由与依赖注入
+  session/           refresh 旋转与登出
+  user/              注册、登录、用户仓储
+  ws/                WebSocket 握手入口
+pkg/jwt/             令牌签发与解析
+scripts/init.sql     建库建表脚本
+web/                 前端工程
+```
+
+## 快速开始
+
+需要先装好 Go 1.24+、Node 18+、MySQL 8、Redis。Redis 使用 1 号库，0 号库留给其它项目。
+
+### 1. 建库建表
+
+```bash
+mysql -u root -p --default-character-set=utf8mb4 < scripts/init.sql
+```
+
+Windows 下 MySQL 默认不进 PATH，写完整路径
+
+```bash
+"/c/Program Files/MySQL/MySQL Server 8.0/bin/mysql" -u root -p --default-character-set=utf8mb4 < scripts/init.sql
+```
+
+脚本幂等，重复执行只补缺失的表，不清数据。服务启动时也会跑一次 `AutoMigrate`，表结构以脚本为准时不会产生变更。
+
+### 2. 改配置
+
+编辑 `config/config.yaml`，两处必须与本机一致
+
+```yaml
+database:
+  dsn: "root:123456@tcp(127.0.0.1:3306)/bank_queue?parseTime=true&loc=Local&charset=utf8mb4"
+redis:
+  addr: "127.0.0.1:6379"
+  password: "123456"
+  db: 1
+```
+
+换机器时只要改 `dsn` 里的账号密码和 `redis.password`。配置路径可以用环境变量 `BANK_QUEUE_CONFIG` 指向别的文件。
+
+### 3. 启动后端
+
+```bash
+go run ./cmd/server
+```
+
+看到 `server started addr=:8080` 即成功。验证
+
+```bash
+curl http://127.0.0.1:8080/api/queue
+```
+
+### 4. 启动前端
+
+```bash
+cd web
+npm install
+npm run dev
+```
+
+打开 http://localhost:5173，Vite 已把 `/api` 代理到 8080，WebSocket 也走同一代理。
+
+### 5. 造一个管理员
+
+注册只产生 normal 角色，管理端需要手动提权
+
+```bash
+mysql -u root -p -D bank_queue -e "UPDATE users SET role='admin' WHERE username='alice';"
+```
+
+柜员改成 `role='teller'`，VIP 客户改成 `role='vip'`。角色存在库里，改完刷新页面即可生效。
+
+## 用 make 简化命令
+
+项目根目录有 `Makefile`，`make` 不带参数会列出全部命令
+
+```bash
+make db-init        # 建库建表
+make run            # 启动后端
+make web-install    # 安装前端依赖
+make web-dev        # 启动前端
+make test           # 后端测试
+make check          # 后端 lint + 测试 + 前端 lint/类型/测试
+make admin U=alice  # 提权管理员
+```
+
+Windows 默认没有 `make`，需要自行安装 GnuWin32 Make 或 MSYS2 的 make，并把 `make.exe` 放进 PATH。mysql 不在 PATH 时加一个变量覆盖
+
+```bash
+make db-init MYSQL="/c/Program Files/MySQL/MySQL Server 8.0/bin/mysql"
+```
+
+不想装 make 就按上一节的原始命令操作，两者等价。
+
+## 接口
+
+公开接口
+
+| 方法 | 路径 | 说明 |
+| --- | --- | --- |
+| GET | `/health` | 存活检查 |
+| GET | `/api/queue` | 当前排队快照，游客可读 |
+| GET | `/api/queue/stats` | 平均等待与已服务数 |
+| GET | `/api/queue/ring` | 循环队列内部结构，用于教学展示 |
+| GET | `/api/queue/windows/:id/history` | 窗口最近叫号 |
+| GET | `/api/ws/queue` | WebSocket 订阅，token 可选 |
+| POST | `/api/register` | 注册 |
+| POST | `/api/login` | 登录，返回双 token |
+| POST | `/api/auth/refresh` | 刷新 access token |
+| POST | `/api/auth/logout` | 登出并撤销 token family |
+
+需要登录，角色为 normal 或 vip
+
+| 方法 | 路径 | 说明 |
+| --- | --- | --- |
+| GET | `/api/users/me` | 本人资料，任意登录角色 |
+| POST | `/api/tickets` | 取号，请求体带 `request_id` 做幂等 |
+| GET | `/api/tickets/mine` | 本人当前号票 |
+| POST | `/api/tickets/:ticket_no/insert` | VIP 插队，只能使用一次 |
+
+需要 teller 或 admin
+
+| 方法 | 路径 | 说明 |
+| --- | --- | --- |
+| POST | `/api/teller/windows/:id/call` | 叫号 |
+| POST | `/api/teller/windows/:id/complete` | 完成办理 |
+| POST | `/api/teller/windows/:id/pause` | 暂停 |
+| POST | `/api/teller/windows/:id/resume` | 恢复 |
+
+需要 admin
+
+| 方法 | 路径 | 说明 |
+| --- | --- | --- |
+| GET/POST | `/api/admin/windows` | 查看与新增窗口 |
+| GET | `/api/admin/users` | 用户列表 |
+| GET | `/api/admin/tickets` | 当日号票 |
+| PATCH | `/api/admin/users/:id/role` | 改角色 |
+| PATCH | `/api/admin/users/:id/status` | 启用或禁用 |
+
+## 测试
+
+```bash
+go test ./cmd/... ./internal/... ./pkg/...
+cd web && npm run lint && npm run type-check && npm run test
+```
+
+后端测试用 miniredis 替身，不依赖真实 Redis。需要真实 MySQL 的集成测试由 `TEST_MYSQL_DSN` 环境变量控制，未设置时跳过。CI 在 `.github/workflows/ci.yml`，跑 gofmt、go vet、golangci-lint、`go test -race` 与前端三段校验。
+
+## 常见问题
+
+**`go run` 报 no Go files**
+
+根目录没有 main 文件，入口在 `cmd/server`。在项目根目录执行 `go run ./cmd/server`，不要用 `go run .` 或 `go run main.go`。
+
+**`init database: Error 1045 Access denied`**
+
+`config/config.yaml` 里的 DSN 密码与本机 MySQL 不一致。改 `dsn` 里的 `root:密码` 部分。
+
+**`init redis: NOAUTH Authentication required`**
+
+Redis 设了密码但配置里是空串。把 `redis.password` 填上。连不上或连错库会直接启动失败，不做降级。
+
+**`Unknown database 'bank_queue'`**
+
+没执行建库脚本，回到快速开始第 1 步。
+
+**`listen tcp :8080: bind: address already in use`**
+
+上一个进程还在跑。Windows 用 `netstat -ano | findstr :8080` 找 PID，再 `taskkill /PID <pid> /F`。

@@ -5,3 +5,4 @@ coverage.out
 .DS_Store
 # 本地工具的项目记忆，不进仓库
 .workbuddy/
+web/node_modules/

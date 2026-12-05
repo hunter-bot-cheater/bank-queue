@@ -3,14 +3,14 @@ server:
   mode: debug
 
 database:
-  dsn: "root:root@tcp(127.0.0.1:3306)/bank_queue?parseTime=true&loc=Local&charset=utf8mb4"
+  dsn: "root:123456@tcp(127.0.0.1:3306)/bank_queue?parseTime=true&loc=Local&charset=utf8mb4"
   max_open_conns: 10
   max_idle_conns: 5
   conn_max_lifetime: 30m
 
 redis:
   addr: "127.0.0.1:6379"
-  password: ""
+  password: "123456"
   # 用 1 号库，0 号库留给其它项目，避免刷新登记与限流键互相干扰
   db: 1
   pool_size: 20
