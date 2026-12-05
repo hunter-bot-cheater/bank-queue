@@ -1,22 +1,30 @@
+# 配置模板。
+# 复制成 config/config.yaml 后再改，config.yaml 已被 .gitignore 忽略，不要提交真实密码与密钥。
+#   cp config/config.example.yaml config/config.yaml
+# jwt.secret 必须自己生成，生成命令见 README 的「配置与密钥」一节。
+
 server:
   addr: ":8080"
   mode: debug
 
 database:
-  dsn: "root:123456@tcp(127.0.0.1:3306)/bank_queue?parseTime=true&loc=Local&charset=utf8mb4"
+  # 把 CHANGE_ME 换成你本机 MySQL 的 root 密码
+  dsn: "root:CHANGE_ME@tcp(127.0.0.1:3306)/bank_queue?parseTime=true&loc=Local&charset=utf8mb4"
   max_open_conns: 10
   max_idle_conns: 5
   conn_max_lifetime: 30m
 
 redis:
   addr: "127.0.0.1:6379"
-  password: "123456"
+  # Redis 没设密码就留空串
+  password: ""
   # 用 1 号库，0 号库留给其它项目，避免刷新登记与限流键互相干扰
   db: 1
   pool_size: 20
 
 jwt:
-  secret: "dev-secret-change-me-please-32bytes"
+  # 留空会导致启动失败，validate 会提示生成命令
+  secret: ""
   access_ttl: 15m
   refresh_ttl: 168h
 

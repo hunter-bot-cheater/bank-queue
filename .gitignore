@@ -3,6 +3,10 @@ web/dist/
 coverage.out
 .env
 .DS_Store
+
+# 本地配置带数据库密码与 JWT 密钥，仓库里只放 config.example.yaml
+config/config.yaml
+
 # 本地工具的项目记忆，不进仓库
 .workbuddy/
 web/node_modules/

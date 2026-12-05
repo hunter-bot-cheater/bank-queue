@@ -181,11 +181,12 @@ func validate(cfg Config) error {
 	}
 	// 密钥长度下限挡住开发时随手填 short 这类值。
 	// 长度检查只保证不是明显弱配置，不替代生产环境的密钥管理。
+	// 报错里直接带上生成命令，避免使用者去翻文档。
 	if cfg.JWT.Secret == "" {
-		return errors.New("jwt.secret is required")
+		return errors.New("jwt.secret is required, generate one with: openssl rand -base64 48")
 	}
 	if len(cfg.JWT.Secret) < 32 {
-		return errors.New("jwt.secret must be at least 32 bytes")
+		return fmt.Errorf("jwt.secret must be at least 32 bytes, got %d, generate one with: openssl rand -base64 48", len(cfg.JWT.Secret))
 	}
 	if cfg.JWT.AccessTTL < time.Minute {
 		return errors.New("jwt.access_ttl must be at least 1 minute")

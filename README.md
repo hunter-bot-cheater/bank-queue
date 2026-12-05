@@ -77,20 +77,29 @@ Windows 下 MySQL 默认不进 PATH，写完整路径
 
 脚本幂等，重复执行只补缺失的表，不清数据。服务启动时也会跑一次 `AutoMigrate`，表结构以脚本为准时不会产生变更。
 
-### 2. 改配置
+### 2. 生成配置与密钥
 
-编辑 `config/config.yaml`，两处必须与本机一致
+仓库里只有模板，本地配置不进版本控制
+
+```bash
+cp config/config.example.yaml config/config.yaml
+openssl rand -base64 48
+```
+
+把上一条命令的输出粘进 `jwt.secret`，再改两处与本机一致
 
 ```yaml
 database:
-  dsn: "root:123456@tcp(127.0.0.1:3306)/bank_queue?parseTime=true&loc=Local&charset=utf8mb4"
+  # CHANGE_ME 换成你本机 MySQL 的 root 密码
+  dsn: "root:CHANGE_ME@tcp(127.0.0.1:3306)/bank_queue?parseTime=true&loc=Local&charset=utf8mb4"
 redis:
   addr: "127.0.0.1:6379"
-  password: "123456"
+  # Redis 没设密码就留空串
+  password: ""
   db: 1
 ```
 
-换机器时只要改 `dsn` 里的账号密码和 `redis.password`。配置路径可以用环境变量 `BANK_QUEUE_CONFIG` 指向别的文件。
+`config/config.yaml` 含数据库密码与签名密钥，已写进 `.gitignore`，不会被提交。仓库里保留的 `config/config.example.yaml` 只有占位值。
 
 ### 3. 启动后端
 
@@ -145,6 +154,57 @@ make db-init MYSQL="/c/Program Files/MySQL/MySQL Server 8.0/bin/mysql"
 ```
 
 不想装 make 就按上一节的原始命令操作，两者等价。
+
+## 配置与密钥
+
+### 生成 JWT 密钥
+
+`jwt.secret` 必须自己生成，任选一种方式
+
+```bash
+openssl rand -base64 48
+```
+
+```bash
+# 没有 openssl 时
+head -c 48 /dev/urandom | base64
+```
+
+```powershell
+# PowerShell
+[Convert]::ToBase64String((1..48 | ForEach-Object { Get-Random -Maximum 256 }))
+```
+
+装了 make 也可以直接 `make gen-secret`。把输出整行粘到 `config/config.yaml` 的 `jwt.secret`，不要带引号外的空格。
+
+48 字节经 base64 编码后是 64 个字符。启动校验要求至少 32 字节，这是 HMAC-SHA256 的密钥长度下限，48 字节留了余量。密钥留空或短于 32 字节时启动直接失败，报错里会带上 `openssl rand -base64 48`。
+
+### 哪些字段属于敏感信息
+
+| 字段 | 泄露后果 |
+| --- | --- |
+| `database.dsn` | 数据库账号密码外泄，可直连改数据 |
+| `redis.password` | 可读写 refresh 登记与号序，能伪造会话状态 |
+| `jwt.secret` | 可签发任意用户的 access token，绕过全部鉴权 |
+
+这三项只写在 `config/config.yaml`，该文件已被 `.gitignore` 忽略。仓库只保留 `config/config.example.yaml`，里面的 `secret` 是空串，`dsn` 里是 `CHANGE_ME` 占位。
+
+### 用环境变量覆盖
+
+部署时可以把敏感项放环境变量，配置文件只留普通参数。前缀是 `BANK_QUEUE_`，层级用下划线连接
+
+```bash
+export BANK_QUEUE_DATABASE_DSN="root:密码@tcp(127.0.0.1:3306)/bank_queue?parseTime=true&loc=Local&charset=utf8mb4"
+export BANK_QUEUE_REDIS_PASSWORD="密码"
+export BANK_QUEUE_JWT_SECRET="$(openssl rand -base64 48)"
+go run ./cmd/server
+```
+
+可覆盖的键有 `server.addr`、`server.mode`、`database.dsn`、`redis.addr`、`redis.password`、`jwt.secret`、`jwt.access_ttl`、`jwt.refresh_ttl`。配置文件路径用 `BANK_QUEUE_CONFIG` 指向别处。
+
+### 换密钥之后
+
+已签发的 access 与 refresh 全部失效，所有用户需要重新登录。Redis 里的 refresh 登记不会被清，验签失败后也就用不上了。
 
 ## 接口
 
@@ -205,6 +265,14 @@ cd web && npm run lint && npm run type-check && npm run test
 **`go run` 报 no Go files**
 
 根目录没有 main 文件，入口在 `cmd/server`。在项目根目录执行 `go run ./cmd/server`，不要用 `go run .` 或 `go run main.go`。
+
+**`load config: read config config/config.yaml: no such file`**
+
+本地配置还没生成。执行 `cp config/config.example.yaml config/config.yaml`，再按「配置与密钥」填密码与密钥。
+
+**`jwt.secret is required` 或 `must be at least 32 bytes`**
+
+密钥没填或太短。执行 `openssl rand -base64 48`，把整行输出粘进 `jwt.secret`。
 
 **`init database: Error 1045 Access denied`**
 

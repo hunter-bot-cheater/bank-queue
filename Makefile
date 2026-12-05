@@ -1,4 +1,4 @@
-.PHONY: help run build test test-cover lint tidy check setup db-init db-ping admin web-install web-dev web-build clean
+.PHONY: help run build test test-cover lint tidy check setup gen-secret db-init db-ping admin web-install web-dev web-build clean
 
 # 显式列出 Go 包，避免 ./... 扫到 web/node_modules 里的第三方 .go 文件
 GO_PKGS := ./cmd/... ./internal/... ./pkg/...
@@ -49,8 +49,14 @@ setup: ## 从示例生成配置文件
 		echo "config/config.yaml 已存在，跳过"; \
 	else \
 		cp config/config.example.yaml config/config.yaml; \
-		echo "已生成 config/config.yaml，按本机 MySQL、Redis 改账号密码"; \
+		echo "已生成 config/config.yaml"; \
+		echo "接下来填 database.dsn 的密码、redis.password，并把下面这行填进 jwt.secret："; \
+		echo; \
+		openssl rand -base64 48 2>/dev/null || head -c 48 /dev/urandom | base64; \
 	fi
+
+gen-secret: ## 生成 JWT 密钥，粘贴到 config/config.yaml 的 jwt.secret
+	@openssl rand -base64 48 2>/dev/null || head -c 48 /dev/urandom | base64
 
 db-init: ## 建库建表（执行 scripts/init.sql）
 	MYSQL_PWD=$(DB_PASS) "$(MYSQL)" --default-character-set=utf8mb4 -h$(DB_HOST) -P$(DB_PORT) -u$(DB_USER) < scripts/init.sql
