@@ -25,6 +25,11 @@ export const useQueueStore = defineStore('queue', () => {
   const myTicket = ref<TicketView | null>(null)
   const lastCalled = ref<CalledEventData | null>(null)
 
+  // 定向事件按号码与窗口去重，不参与快照版本比较。
+  // 快照与事件是两条独立的推送通道：叫号后服务端可能先推一份 version 更大的快照，
+  // 再推定向事件，若仍按 version 过滤，用户会收不到自己的叫号通知。
+  const lastCalledKey = ref('')
+
   const totalWaiting = computed(
     () => snapshot.value.queues.normal.waiting + snapshot.value.queues.vip.waiting,
   )
@@ -42,21 +47,22 @@ export const useQueueStore = defineStore('queue', () => {
   }
 
   // handleCalledEvent 记住最近一次叫号，页面据此弹通知。
-  function handleCalledEvent(data: CalledEventData, userID: number, incomingVersion = 0): void {
-    // userID 仅用于将来按用户过滤，后端已经做了定向推送。
+  // userID 为 0 表示游客连接，后端不会推定向事件，这里再兜一层。
+  // 同一个号码在同一窗口重复推送时直接忽略，避免重连重放导致弹窗两次。
+  function handleCalledEvent(data: CalledEventData, userID: number): void {
     if (userID === 0) {
       return
     }
-    if (incomingVersion > 0 && incomingVersion <= version.value) {
+    const key = `${data.ticket_no}@${data.window}`
+    if (key === lastCalledKey.value) {
       return
     }
-    if (incomingVersion > 0) {
-      version.value = incomingVersion
-    }
+    lastCalledKey.value = key
     lastCalled.value = data
   }
 
   // refresh 是 WebSocket 不可用时的轮询兜底。
+  // 轮询结果不带 version，直接覆盖快照，不与 WS 的版本号比较。
   async function refresh(): Promise<void> {
     try {
       const data = await getQueue()
@@ -67,6 +73,7 @@ export const useQueueStore = defineStore('queue', () => {
   }
 
   // setMyTicket 直接写入取号接口返回的号票，省掉一次额外请求。
+  // 随后仍会调 refreshMyTicket 与后端对齐，这里只负责让界面立刻响应。
   // 之后仍会调用 refreshMyTicket 与后端对齐，这里只负责让按钮立刻响应。
   function setMyTicket(ticket: TicketView | null): void {
     myTicket.value = ticket

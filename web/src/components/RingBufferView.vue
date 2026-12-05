@@ -11,8 +11,10 @@ const props = defineProps<{
 }>()
 
 // 棋盘与队尾位置都由纯函数算，便于单测覆盖绕回逻辑。
+// 格子数量恒等于容量，空队列时全部为虚线框，队头与队尾标签显示占位横线。
 const cells = computed(() => buildRingCells(props.ring))
 
+// tail 为空时返回 -1，模板里显示成横线，不显示 0 以免被当成真实下标。
 const tail = computed(() => {
   const value = ringTail(props.ring)
   if (value < 0) {
@@ -65,7 +67,7 @@ const tail = computed(() => {
 .ring-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(64px, 1fr));
-  gap: 6px;
+  gap: 8px;
 }
 
 .ring-cell {
@@ -73,13 +75,14 @@ const tail = computed(() => {
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  padding: 4px 2px;
-  border: 1px dashed var(--el-border-color);
-  border-radius: 4px;
+  padding: 7px 4px;
+  border: 1px dashed var(--qb-line-strong);
+  border-radius: var(--qb-radius-sm);
   color: var(--el-text-color-placeholder);
   background: var(--el-fill-color-blank);
   font-size: 12px;
   line-height: 1.4;
+  transition: border-color 0.2s ease, background 0.2s ease;
 }
 
 .ring-cell.occupied {

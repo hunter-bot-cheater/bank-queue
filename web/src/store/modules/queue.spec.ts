@@ -40,17 +40,27 @@ describe('queue store', () => {
     expect(store.version).toBe(0)
   })
 
-  it('drops directed events for guests and old versions', () => {
+  it('drops directed events for guests', () => {
+    const store = useQueueStore()
+    store.handleCalledEvent({ ticket_no: 'A0001', window: '1号窗口' }, 0)
+    expect(store.lastCalled).toBeNull()
+  })
+
+  // 快照与定向事件走两条通道，快照版本更大时不能把叫号事件过滤掉。
+  it('keeps a directed event after a newer snapshot', () => {
+    const store = useQueueStore()
+    store.applyQueueSnapshot(snapshot, 10)
+    store.handleCalledEvent({ ticket_no: 'A0002', window: '2号窗口' }, 7)
+    expect(store.lastCalled?.ticket_no).toBe('A0002')
+  })
+
+  // 重连后服务端可能重放最近一条事件，重复推送不能触发第二次弹窗。
+  it('ignores the same called event twice', () => {
     const store = useQueueStore()
     const event = { ticket_no: 'A0001', window: '1号窗口' }
-
-    store.handleCalledEvent(event, 0, 5)
-    expect(store.lastCalled).toBeNull()
-
-    store.handleCalledEvent(event, 7, 5)
-    expect(store.lastCalled).toEqual(event)
-
-    store.handleCalledEvent({ ticket_no: 'A0002', window: '2号窗口' }, 7, 4)
-    expect(store.lastCalled?.ticket_no).toBe('A0001')
+    store.handleCalledEvent(event, 7)
+    const first = store.lastCalled
+    store.handleCalledEvent(event, 7)
+    expect(store.lastCalled).toBe(first)
   })
 })

@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { onMounted, reactive, ref } from 'vue'
-import { ElMessage } from 'element-plus'
+import { computed, onMounted, reactive, ref } from 'vue'
+import { ElMessage, ElMessageBox } from 'element-plus'
 import {
   listUsers,
   listWindows,
@@ -12,14 +12,22 @@ import {
   type AdminUser,
   type AdminWindow,
 } from '@/api/admin'
+import { useUserStore } from '@/store/modules/user'
 import { ticketKindLabel, ticketStatusLabel, windowStateLabel } from '@/utils/labels'
+import { formatTime } from '@/utils/format'
+
+const user = useUserStore()
 
 const users = ref<AdminUser[]>([])
 const windows = ref<AdminWindow[]>([])
 const tickets = ref<AdminTicket[]>([])
 const newWindow = reactive({ name: '' })
+// loading 覆盖三张表的初次加载，pending 只挡新增窗口的连点。
 const loading = ref(false)
+const pending = ref(0)
+
 // 号票查询条件。日期默认为空表示不过滤，条数上限默认 50。
+// 这两个值直接作为查询参数发给后端，前端不做二次过滤。
 const ticketQuery = reactive({ date: '', limit: 50 })
 
 const roleOptions = [
@@ -29,7 +37,19 @@ const roleOptions = [
   { label: '管理员', value: 'admin' },
 ]
 
-// loadAll 拉取用户与窗口列表。
+// 只有管理员能进这个页面，其余角色看到提示而不是一堆会 403 的请求。
+const allowed = computed(() => user.isAdmin)
+
+// 管理员不能改自己的角色或状态。
+// 后端会返回冲突错误，前端提前置灰，省一次失败请求与一条报错提示。
+function isSelf(row: AdminUser): boolean {
+  return user.profile !== null && row.id === user.profile.id
+}
+
+// loadAll 一次拉齐三张表的数据。
+// 三个请求串行发出，任一失败都会被拦截器提示，页面保留上一份数据不清空。
+// 三个请求按顺序发，失败时停在当次并保留已拿到的数据。
+// 页面不做局部骨架屏，用整表 loading 覆盖，避免三块区域各自闪烁。
 async function loadAll(): Promise<void> {
   loading.value = true
   try {
@@ -43,43 +63,68 @@ async function loadAll(): Promise<void> {
   }
 }
 
-// changeRole 修改角色后会撤销该用户全部刷新链。
-async function changeRole(user: AdminUser, role: string): Promise<void> {
-  try {
-    const updated = await updateRole(user.id, role)
-    user.role = updated.role
-    ElMessage.success('角色已更新')
-  } catch {
-    // 错误提示由请求拦截器统一弹出。
-  }
-}
-
-async function changeStatus(user: AdminUser, status: string): Promise<void> {
-  try {
-    const updated = await updateStatus(user.id, status)
-    user.status = updated.status
-    ElMessage.success('状态已更新')
-  } catch {
-    // 错误提示由请求拦截器统一弹出。
-  }
-}
-
-async function createWindow(): Promise<void> {
-  if (!newWindow.name) {
-    ElMessage.warning('请输入窗口名称')
+// changeRole 会撤销目标用户的全部刷新链，先确认再提交。
+// 下拉框用 model-value 受控，失败时把行数据改回旧值即可恢复显示。
+// 用户确认后调用接口，失败时把下拉框还原成旧值，避免界面与库不一致。
+async function changeRole(row: AdminUser, next: string): Promise<void> {
+  const previous = row.role
+  if (next === previous) {
     return
   }
   try {
-    const created = await addWindow(newWindow.name)
+    await ElMessageBox.confirm(
+      `把 ${row.username} 的角色改为「${roleLabel(next)}」？该用户需要重新登录。`,
+      '修改角色',
+      { confirmButtonText: '确认修改', cancelButtonText: '取消', type: 'warning' },
+    )
+  } catch {
+    return
+  }
+  try {
+    const updated = await updateRole(row.id, next)
+    row.role = updated.role
+    ElMessage.success('角色已更新')
+  } catch {
+    row.role = previous
+  }
+}
+
+// changeStatus 启用或禁用账号，禁用后该用户无法登录与取号。
+// 开关是受控的，请求失败时行数据不变，界面会自动回到原状态。
+async function changeStatus(row: AdminUser, next: boolean): Promise<void> {
+  // next 是开关的布尔值，接口只接受 active 与 disabled 两个字符串。
+  const target = next ? 'active' : 'disabled'
+  try {
+    const updated = await updateStatus(row.id, target)
+    row.status = updated.status
+    ElMessage.success(next ? '账号已启用' : '账号已禁用')
+  } catch {
+    // 失败时开关状态由 el-switch 的受控绑定自动回退。
+  }
+}
+
+// createWindow 新增窗口，成功后直接追加到列表。
+// 不重新拉全量列表是为了保持表格滚动位置与筛选条件。
+async function createWindow(): Promise<void> {
+  if (newWindow.name.trim() === '') {
+    ElMessage.warning('请输入窗口名称')
+    return
+  }
+  pending.value = 1
+  try {
+    const created = await addWindow(newWindow.name.trim())
     windows.value.push(created)
     newWindow.name = ''
     ElMessage.success('窗口已添加')
   } catch {
     // 错误提示由请求拦截器统一弹出。
+  } finally {
+    pending.value = 0
   }
 }
 
 // loadTickets 按当前筛选条件重新拉号票记录。
+// 只在点击查询时调用，不在筛选值变化时自动请求，避免日期选择中间态打接口。
 async function loadTickets(): Promise<void> {
   try {
     tickets.value = await listTickets(ticketQuery.date, ticketQuery.limit)
@@ -88,84 +133,259 @@ async function loadTickets(): Promise<void> {
   }
 }
 
+// roleLabel 把角色常量换成中文，用于确认弹窗文案。
+function roleLabel(role: string): string {
+  for (const item of roleOptions) {
+    if (item.value === role) {
+      return item.label
+    }
+  }
+  return role
+}
+
+// 首屏只在有权限时拉数据。
+// 普通用户误入 /admin 时不发请求，页面直接显示无权限提示。
 onMounted(() => {
-  void loadAll()
+  if (allowed.value) {
+    void loadAll()
+  }
 })
 </script>
 
 <template>
-  <div class="page">
-    <el-card shadow="never" class="panel">
-      <template #header>用户管理</template>
-      <el-table :data="users" v-loading="loading" size="small" row-key="id">
-        <el-table-column prop="id" label="ID" width="70" />
-        <el-table-column prop="username" label="用户名" />
-        <el-table-column label="角色" width="180">
-          <template #default="{ row }">
-            <el-select :model-value="row.role" size="small" @change="(value: unknown) => changeRole(row, String(value))">
-              <el-option v-for="option in roleOptions" :key="option.value" :label="option.label" :value="option.value" />
-            </el-select>
-          </template>
-        </el-table-column>
-        <el-table-column label="状态" width="140">
-          <template #default="{ row }">
-            <el-switch
-              :model-value="row.status === 'active'"
-              active-text="启用"
-              inactive-text="禁用"
-              @change="(value: unknown) => changeStatus(row, value ? 'active' : 'disabled')"
-            />
-          </template>
-        </el-table-column>
-      </el-table>
-    </el-card>
-
-    <el-card shadow="never" class="panel">
-      <template #header>窗口管理</template>
-      <div class="toolbar">
-        <el-input v-model="newWindow.name" placeholder="窗口名称" style="width: 200px" />
-        <el-button type="primary" @click="createWindow">添加窗口</el-button>
+  <div class="q-page">
+    <header class="page-head">
+      <div>
+        <span class="q-eyebrow">管理员</span>
+        <h1 class="q-title">管理后台</h1>
       </div>
-      <el-table :data="windows" size="small" row-key="id">
-        <el-table-column prop="id" label="ID" width="70" />
-        <el-table-column prop="name" label="名称" />
-        <el-table-column label="状态" width="110">
-          <template #default="{ row }">{{ windowStateLabel(row.state) }}</template>
-        </el-table-column>
-        <el-table-column prop="current_ticket" label="当前客户" />
-      </el-table>
-    </el-card>
+      <span class="q-muted">改角色即时生效</span>
+    </header>
 
-    <el-card shadow="never" class="panel">
-      <template #header>号票记录</template>
-      <div class="toolbar">
-        <el-date-picker
-          v-model="ticketQuery.date"
-          type="date"
-          value-format="YYYY-MM-DD"
-          placeholder="按日期筛选"
-          style="width: 200px"
-        />
-        <el-button type="primary" @click="loadTickets">查询</el-button>
-      </div>
-      <el-table :data="tickets" size="small" row-key="ticket_no">
-        <el-table-column prop="ticket_no" label="号码" width="100" />
-        <el-table-column label="种类" width="100">
-          <template #default="{ row }">{{ ticketKindLabel(row.kind) }}</template>
-        </el-table-column>
-        <el-table-column label="状态" width="100">
-          <template #default="{ row }">{{ ticketStatusLabel(row.status) }}</template>
-        </el-table-column>
-        <el-table-column prop="wait_seconds" label="等待秒数" width="110" />
-        <el-table-column prop="created_at" label="取号时间" />
-        <el-table-column prop="called_at" label="叫号时间" />
-      </el-table>
-    </el-card>
+    <section v-if="!allowed" class="no-access q-card">
+      <h2>当前账号没有管理员权限</h2>
+      <p class="q-muted">
+        管理后台需要管理员角色。如需开通，请使用管理员邀请口令注册新账号，或联系现有管理员调整角色。
+      </p>
+    </section>
+
+    <template v-else>
+      <!-- 三个数字只做概览，口径与后端返回的列表长度一致，不做额外统计 -->
+      <section class="summary">
+        <div class="summary-item q-card">
+          <span class="summary-value q-num">{{ users.length }}</span>
+          <span class="summary-label">注册用户</span>
+        </div>
+        <div class="summary-item q-card">
+          <span class="summary-value q-num">{{ windows.length }}</span>
+          <span class="summary-label">服务窗口</span>
+        </div>
+        <div class="summary-item q-card">
+          <span class="summary-value q-num">{{ tickets.length }}</span>
+          <span class="summary-label">当日号票</span>
+        </div>
+      </section>
+
+      <section class="q-card panel">
+        <div class="panel-head">
+          <h2 class="panel-title">用户管理</h2>
+          <span class="q-muted">改角色后该用户需重新登录</span>
+        </div>
+        <el-table :data="users" v-loading="loading" size="small" row-key="id">
+          <el-table-column prop="id" label="ID" width="70" />
+          <el-table-column prop="username" label="用户名" />
+          <el-table-column label="角色" width="180">
+            <template #default="{ row }">
+              <el-select
+                :model-value="row.role"
+                size="small"
+                :disabled="isSelf(row)"
+                @change="(value: unknown) => changeRole(row, String(value))"
+              >
+                <el-option
+                  v-for="option in roleOptions"
+                  :key="option.value"
+                  :label="option.label"
+                  :value="option.value"
+                />
+              </el-select>
+            </template>
+          </el-table-column>
+          <el-table-column label="状态" width="110">
+            <template #default="{ row }">
+              <el-switch
+                :model-value="row.status === 'active'"
+                :disabled="isSelf(row)"
+                inline-prompt
+                active-text="启用"
+                inactive-text="禁用"
+                @change="(value: unknown) => changeStatus(row, value === true)"
+              />
+            </template>
+          </el-table-column>
+          <el-table-column label="说明" width="120">
+            <template #default="{ row }">
+              <span v-if="isSelf(row)" class="q-muted">当前账号</span>
+            </template>
+          </el-table-column>
+        </el-table>
+      </section>
+
+      <section class="q-card panel">
+        <div class="panel-head">
+          <h2 class="panel-title">窗口管理</h2>
+          <span class="q-muted">窗口名称不可重复</span>
+        </div>
+        <div class="inline-form">
+          <el-input
+            v-model="newWindow.name"
+            placeholder="例如 5号窗口"
+            class="inline-input"
+            @keyup.enter="createWindow"
+          />
+          <el-button type="primary" round :loading="pending === 1" @click="createWindow">
+            添加窗口
+          </el-button>
+        </div>
+        <el-table :data="windows" size="small" row-key="id">
+          <el-table-column prop="id" label="ID" width="70" />
+          <el-table-column prop="name" label="名称" />
+          <el-table-column label="状态" width="110">
+            <template #default="{ row }">
+              <span class="q-muted">{{ windowStateLabel(row.state) }}</span>
+            </template>
+          </el-table-column>
+          <el-table-column prop="current_ticket" label="当前客户" />
+        </el-table>
+      </section>
+
+      <section class="q-card panel">
+        <div class="panel-head">
+          <h2 class="panel-title">号票记录</h2>
+          <span class="q-muted">最多显示 {{ ticketQuery.limit }} 条</span>
+        </div>
+        <div class="inline-form">
+          <el-date-picker
+            v-model="ticketQuery.date"
+            type="date"
+            value-format="YYYY-MM-DD"
+            placeholder="按日期筛选"
+            class="inline-input"
+          />
+          <el-button type="primary" round @click="loadTickets">查询</el-button>
+        </div>
+        <el-table :data="tickets" size="small" row-key="ticket_no">
+          <el-table-column prop="ticket_no" label="号码" width="110" />
+          <el-table-column label="种类" width="100">
+            <template #default="{ row }">{{ ticketKindLabel(row.kind) }}</template>
+          </el-table-column>
+          <el-table-column label="状态" width="100">
+            <template #default="{ row }">{{ ticketStatusLabel(row.status) }}</template>
+          </el-table-column>
+          <el-table-column prop="wait_seconds" label="等待秒数" width="110" />
+          <el-table-column label="取号时间">
+            <template #default="{ row }">{{ formatTime(row.created_at) }}</template>
+          </el-table-column>
+          <el-table-column label="叫号时间">
+            <template #default="{ row }">{{ formatTime(row.called_at) }}</template>
+          </el-table-column>
+        </el-table>
+      </section>
+    </template>
   </div>
 </template>
 
 <style scoped>
-.panel {
+.page-head {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  margin-bottom: 20px;
+  gap: 16px;
+}
+
+.summary {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 16px;
   margin-bottom: 16px;
+}
+
+.summary-item {
+  padding: 20px 22px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.summary-value {
+  font-size: 30px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+}
+
+.summary-label {
+  font-size: 12px;
+  color: var(--qb-text-secondary);
+}
+
+.panel {
+  padding: 22px 24px;
+  margin-bottom: 16px;
+}
+
+.panel-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  margin-bottom: 14px;
+  gap: 12px;
+}
+
+.panel-title {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+
+.inline-form {
+  display: flex;
+  gap: 10px;
+  margin-bottom: 14px;
+}
+
+.inline-input {
+  width: 220px;
+}
+
+.no-access {
+  padding: 40px;
+  text-align: center;
+}
+
+.no-access h2 {
+  margin: 0 0 8px;
+  font-size: 18px;
+  font-weight: 600;
+}
+
+@media (max-width: 720px) {
+  .page-head {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+
+  .summary {
+    grid-template-columns: 1fr;
+  }
+
+  .inline-form {
+    flex-direction: column;
+  }
+
+  .inline-input {
+    width: 100%;
+  }
 }
 </style>

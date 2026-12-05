@@ -1,10 +1,15 @@
 import request from '@/utils/request'
 
+// 排队相关的 HTTP 封装。
+// 读接口都是公开的，游客也能调用；写接口需要登录，由 request 拦截器带 token。
+
+// QueueView 是一条队列的对外视图，tickets 按队头到队尾排列。
 export interface QueueView {
   waiting: number
   tickets: string[]
 }
 
+// WindowView 是窗口的实时状态，current_ticket 为空表示没有在办理。
 export interface WindowView {
   id: number
   name: string
@@ -12,11 +17,14 @@ export interface WindowView {
   current_ticket: string
 }
 
+// StatsView 是当日累计统计，平均等待按已完成的号票计算。
 export interface StatsView {
   avg_wait_seconds: number
   served: number
 }
 
+// QueueSnapshot 是公开快照，不含任何用户身份信息。
+// 游客订阅到的就是这一份，本人号票要单独调 /tickets/mine。
 export interface QueueSnapshot {
   queues: {
     normal: QueueView
@@ -40,6 +48,8 @@ export interface RingSnapshot {
   vip: RingView
 }
 
+// TicketView 是本人号票的完整视图。
+// window_name 在未叫号时为空，insert_used 表示 VIP 插队机会是否已经用过。
 export interface TicketView {
   ticket_no: string
   kind: string

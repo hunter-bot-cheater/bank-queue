@@ -6,6 +6,7 @@ import {
   register as registerApi,
   getMe,
   type AuthResponse,
+  type RegisterPayload,
   type UserProfile,
 } from '@/api/user'
 import { getToken, getRefreshToken, setToken, setRefreshToken, clearTokens } from '@/utils/auth'
@@ -20,6 +21,8 @@ type Credentials = {
 // 登录态与当前用户资料。
 // 角色只做菜单展示，真正的权限判定在后端。
 export const useUserStore = defineStore('user', () => {
+  // token 从 localStorage 恢复，profile 需要请求 /users/me 才有。
+  // 刷新页面后的短暂空窗里，页面不能按角色做硬跳转，只能等 fetchMe 回来。
   const token = ref(getToken())
   const profile = ref<UserProfile | null>(null)
 
@@ -30,6 +33,7 @@ export const useUserStore = defineStore('user', () => {
   const isCustomer = computed(() => role.value === 'normal' || role.value === 'vip')
 
   // applyLogin 保存双 token 与用户资料，并以登录身份重建 WebSocket 连接。
+  // 注册与登录共用这一段，保证两条入口的后续行为完全一致。
   // 必须用 reconnectWS：游客连接可能已经建立，connectWS 会因已有连接直接返回，
   // 结果就是登录后仍然收不到本人的定向叫号事件。
   function applyLogin(resp: AuthResponse): void {
@@ -44,15 +48,17 @@ export const useUserStore = defineStore('user', () => {
   }
 
   // bindQueueHandlers 把队列 store 接到 WS 回调上。
+  // 快照走版本比较，定向叫号事件按号码去重，两者互不影响。
   // 登录后 profile 已就绪，定向事件才能按用户 id 比对。
   function bindQueueHandlers(queue: ReturnType<typeof useQueueStore>): void {
     connectWS(
       (snapshot, version) => queue.applyQueueSnapshot(snapshot, version),
-      (data, eventVersion) => queue.handleCalledEvent(data, profile.value?.id ?? 0, eventVersion),
+      (data) => queue.handleCalledEvent(data, profile.value?.id ?? 0),
     )
   }
 
   // fetchMe 在刷新页面后补齐用户资料。
+  // 失败时返回 null 但不抛错，守卫与页面仍可继续渲染，只是菜单少了角色入口。
   async function fetchMe(): Promise<UserProfile | null> {
     if (!token.value) {
       return null
@@ -72,7 +78,7 @@ export const useUserStore = defineStore('user', () => {
     return resp
   }
 
-  async function register(data: Credentials): Promise<AuthResponse> {
+  async function register(data: RegisterPayload): Promise<AuthResponse> {
     const resp = await registerApi(data)
     applyLogin(resp)
     return resp
@@ -93,6 +99,7 @@ export const useUserStore = defineStore('user', () => {
   }
 
   // resetToken 只清内存与本地票据，不发请求。
+  // 供拦截器在刷新失败时调用，避免请求层反向依赖 store 的异步方法。
   // 请求拦截器在刷新失败时调用它，避免循环依赖。
   function resetToken(): void {
     token.value = ''
@@ -101,7 +108,8 @@ export const useUserStore = defineStore('user', () => {
     disconnectWS()
   }
 
-  // reconnect 在 token 刷新后重连，让服务端按新身份注册定向事件。
+  // reconnect 在 token 刷新后重连。
+  // 服务端只在握手时读 token，换了新票不重连会一直按旧身份推送。
   function reconnect(): void {
     reconnectWS()
   }

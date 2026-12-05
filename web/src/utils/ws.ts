@@ -19,6 +19,8 @@ export interface CalledEventData {
 type SnapshotHandler = (snapshot: QueueSnapshot, version: number) => void
 type CalledHandler = (data: CalledEventData, version: number) => void
 
+// 模块级单例。整个应用只允许一条连接，登录与登出通过 reconnectWS 换身份，
+// 不能直接再调 connectWS，否则会同时存在两条连接各推一份快照。
 let socket: WebSocket | null = null
 let snapshotHandler: SnapshotHandler | null = null
 let calledHandler: CalledHandler | null = null
@@ -27,6 +29,7 @@ let retries = 0
 let stopped = false
 
 // 退避上限 30 秒，前几次按 1、2、4、8 秒增长。
+// 后端每 5 秒推一次快照，重连期间页面会退化成轮询，不会长时间没有数据。
 function backoff(): number {
   const values = [1000, 2000, 4000, 8000, 30000]
   if (retries >= values.length) {
@@ -36,6 +39,7 @@ function backoff(): number {
 }
 
 // connectWS 建立公开订阅。
+// 回调重新赋值而不是累加，多次调用只会保留最后一次注册的处理函数。
 // token 走查询参数，浏览器 WebSocket 不能设置 Authorization 头。
 // token 缺失或无效时后端降级为游客，这里照常连接。
 export function connectWS(snapshot: SnapshotHandler, called: CalledHandler): void {
@@ -48,6 +52,7 @@ export function connectWS(snapshot: SnapshotHandler, called: CalledHandler): voi
 // open 创建一条连接并挂上四个回调。
 // 已有连接时直接返回，避免重复调用 connectWS 后出现两条连接各推一份快照。
 function open(): void {
+  // 已有连接时直接返回，避免重复调用后出现两条连接各推一份快照。
   if (stopped || socket) {
     return
   }

@@ -1,5 +1,9 @@
 import request from '@/utils/request'
 
+// 管理端接口，全部要求 admin 角色。
+// 角色与状态修改会撤销目标用户的刷新链，调用方需要先做确认。
+
+// AdminUser 是后台列表里的用户行，不包含密码哈希。
 export interface AdminUser {
   id: number
   username: string
@@ -8,6 +12,7 @@ export interface AdminUser {
   created_at: string
 }
 
+// AdminWindow 与公开快照里的窗口结构一致，多一个 id 用于操作。
 export interface AdminWindow {
   id: number
   name: string
@@ -30,6 +35,8 @@ export function updateStatus(id: number, status: string): Promise<AdminUser> {
   return request({ url: `/admin/users/${id}/status`, method: 'PATCH', data: { status } })
 }
 
+// AdminTicket 是号票记录，completed_at 为空表示还没办完。
+// window_id 在未叫号时为 0，前端不直接展示这个字段。
 export interface AdminTicket {
   ticket_no: string
   kind: string
@@ -43,16 +50,19 @@ export interface AdminTicket {
 }
 
 // listTickets 返回号票记录，businessDate 为空时返回全部日期。
+// limit 由后端截断，前端只负责传值，避免一次拉全表。
 export function listTickets(businessDate: string, limit: number): Promise<AdminTicket[]> {
   return request({ url: '/admin/tickets', method: 'GET', params: { business_date: businessDate, limit } })
 }
 
-// listWindows 返回全部窗口。
+// listWindows 返回全部窗口，包含空闲与暂停的窗口。
+// 与公开快照的区别是这里走 admin 分组，能看到完整字段。
 export function listWindows(): Promise<AdminWindow[]> {
   return request({ url: '/admin/windows', method: 'GET' })
 }
 
-// addWindow 新增窗口。
+// addWindow 新增窗口，名称重复时后端返回冲突。
+// 成功后返回完整窗口对象，调用方直接追加即可。
 export function addWindow(name: string): Promise<AdminWindow> {
   return request({ url: '/admin/windows', method: 'POST', data: { name } })
 }
