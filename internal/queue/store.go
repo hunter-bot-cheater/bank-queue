@@ -21,6 +21,8 @@ type Store interface {
 	ListOpenTickets(ctx context.Context, businessDate string) ([]model.Ticket, error)
 	ListWindows(ctx context.Context) ([]model.Window, error)
 	UpdateWindow(ctx context.Context, window *model.Window) error
+	DeleteWindow(ctx context.Context, id uint) error
+	DeleteLogsByWindow(ctx context.Context, windowID uint) error
 	CreateLog(ctx context.Context, log *model.WindowLog) error
 	ListRecentLogs(ctx context.Context, windowID uint, limit int) ([]model.WindowLog, error)
 	UpdateLog(ctx context.Context, log *model.WindowLog) error
@@ -73,6 +75,18 @@ func (s *gormStore) FindTicketByUserRequest(ctx context.Context, userID uint, re
 		return nil, nil
 	}
 	return &ticket, err
+}
+
+// DeleteWindow 删除窗口。
+// 调用方已经确认窗口空闲且不是最后一个，仓储层只做删除。
+func (s *gormStore) DeleteWindow(ctx context.Context, id uint) error {
+	return s.db.WithContext(ctx).Delete(&model.Window{}, id).Error
+}
+
+// DeleteLogsByWindow 删除某个窗口的全部叫号历史。
+// 窗口没了之后这些记录没有归属，留着只会在按窗口查询时返回空名字。
+func (s *gormStore) DeleteLogsByWindow(ctx context.Context, windowID uint) error {
+	return s.db.WithContext(ctx).Where("window_id = ?", windowID).Delete(&model.WindowLog{}).Error
 }
 
 // ListOpenTickets 列出当天未结束的号票，包含等待中与办理中两种状态。

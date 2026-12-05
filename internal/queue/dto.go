@@ -55,6 +55,16 @@ type TicketView struct {
 	CompletedAt *time.Time `json:"completed_at,omitempty"`
 }
 
+// QueueConfigView 是队列的运行参数，只对管理员可见。
+// Capacity 是每条队列的最大等待人数，NormalWaiting 与 VIPWaiting 是当前人数，
+// 前端据此提示「缩容前要等队列消化到新容量以下」。
+type QueueConfigView struct {
+	Capacity      int `json:"capacity"`
+	HistoryLimit  int `json:"history_limit"`
+	NormalWaiting int `json:"normal_waiting"`
+	VipWaiting    int `json:"vip_waiting"`
+}
+
 // RingView 是循环队列的内部布局，用来在界面上讲解数据结构。
 // Slots 是底层数组原文，只有 head 开始连续 size 个格子是有效数据；
 // 下标超过容量会绕回 0，这正是「循环」的含义。

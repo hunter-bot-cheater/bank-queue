@@ -631,3 +631,77 @@ func TestBusinessDaySwitchesOnlyWhenIdle(t *testing.T) {
 		t.Fatalf("stats were not reset: %+v", service.Stats())
 	}
 }
+
+// TestSetCapacity 覆盖容量调整的三条边界：正常扩容、非法值、缩到装不下。
+// 缩容必须拒绝，否则已取号客户会在重建队列时被静默丢弃。
+func TestSetCapacity(t *testing.T) {
+	store := NewMemoryStore()
+	clock := &fixedClock{now: time.Date(2026, 12, 4, 10, 0, 0, 0, time.UTC)}
+	service, _, _ := newTestService(t, store, clock)
+
+	view, err := service.SetCapacity(t.Context(), 5)
+	if err != nil {
+		t.Fatalf("SetCapacity(5) error = %v", err)
+	}
+	if view.Capacity != 5 || service.Snapshot().Queues.Normal.Waiting != 0 {
+		t.Fatalf("unexpected config after resize: %+v", view)
+	}
+
+	if _, err := service.SetCapacity(t.Context(), 0); !errors.Is(err, domain.ErrInvalidInput) {
+		t.Fatalf("SetCapacity(0) error = %v, want ErrInvalidInput", err)
+	}
+	if _, err := service.SetCapacity(t.Context(), 10001); !errors.Is(err, domain.ErrInvalidInput) {
+		t.Fatalf("SetCapacity(10001) error = %v, want ErrInvalidInput", err)
+	}
+
+	// 三个用户各取一个号，此时普通队列已有 3 人。
+	requests := []string{"req-1", "req-2", "req-3"}
+	for i := 0; i < len(requests); i++ {
+		if _, err := service.TakeNumber(t.Context(), uint(i+1), domain.RoleNormal, requests[i]); err != nil {
+			t.Fatalf("TakeNumber(%d) error = %v", i+1, err)
+		}
+	}
+	if _, err := service.SetCapacity(t.Context(), 2); !errors.Is(err, domain.ErrCapacityTooSmall) {
+		t.Fatalf("SetCapacity(2) error = %v, want ErrCapacityTooSmall", err)
+	}
+	// 缩到正好等于当前人数是允许的，队列本身不丢数据。
+	if _, err := service.SetCapacity(t.Context(), 3); err != nil {
+		t.Fatalf("SetCapacity(3) error = %v", err)
+	}
+	if got := service.Snapshot().Queues.Normal.Tickets; len(got) != 3 {
+		t.Fatalf("tickets lost after resize: %+v", got)
+	}
+}
+
+// TestRemoveWindow 覆盖删除窗口的四条分支：空闲可删、忙碌拒绝、最后一个拒绝、不存在。
+func TestRemoveWindow(t *testing.T) {
+	store := NewMemoryStore()
+	clock := &fixedClock{now: time.Date(2026, 12, 4, 10, 0, 0, 0, time.UTC)}
+	service, _, _ := newTestService(t, store, clock)
+
+	if err := service.RemoveWindow(t.Context(), 2); err != nil {
+		t.Fatalf("RemoveWindow(idle) error = %v", err)
+	}
+	if len(service.Snapshot().Windows) != 1 {
+		t.Fatalf("window not removed from snapshot: %+v", service.Snapshot().Windows)
+	}
+	if err := service.RemoveWindow(t.Context(), 1); !errors.Is(err, domain.ErrLastWindow) {
+		t.Fatalf("RemoveWindow(last) error = %v, want ErrLastWindow", err)
+	}
+	if err := service.RemoveWindow(t.Context(), 99); !errors.Is(err, domain.ErrWindowNotFound) {
+		t.Fatalf("RemoveWindow(missing) error = %v, want ErrWindowNotFound", err)
+	}
+
+	// 重新建一套两窗口的服务，取号后叫号把窗口置为忙碌。
+	store = NewMemoryStore()
+	service, _, _ = newTestService(t, store, clock)
+	if _, err := service.TakeNumber(t.Context(), 7, domain.RoleNormal, "req-busy"); err != nil {
+		t.Fatalf("TakeNumber() error = %v", err)
+	}
+	if _, err := service.Call(t.Context(), 1); err != nil {
+		t.Fatalf("Call() error = %v", err)
+	}
+	if err := service.RemoveWindow(t.Context(), 1); !errors.Is(err, domain.ErrWindowBusy) {
+		t.Fatalf("RemoveWindow(busy) error = %v, want ErrWindowBusy", err)
+	}
+}

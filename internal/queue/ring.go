@@ -16,6 +16,16 @@ func newRingQueue(capacity int) *ringQueue {
 	return &ringQueue{items: make([]string, capacity)}
 }
 
+// resizeRing 按新容量重建队列，保留原有元素的相对顺序。
+// 调用方必须先保证新容量不小于当前人数，否则 Enqueue 会静默丢弃队尾。
+func resizeRing(old *ringQueue, capacity int) *ringQueue {
+	next := newRingQueue(capacity)
+	for _, ticketNo := range old.List() {
+		next.Enqueue(ticketNo)
+	}
+	return next
+}
+
 // Size 返回当前排队人数。
 func (q *ringQueue) Size() int {
 	return q.size

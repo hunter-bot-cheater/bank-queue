@@ -181,6 +181,45 @@ func (h *Handler) AddWindow(c *gin.Context) {
 	response.OK(c, window)
 }
 
+// RemoveWindow 处理 DELETE /api/admin/windows/:id。
+// 忙碌窗口与最后一个窗口由 service 拒绝，handler 只做参数绑定。
+func (h *Handler) RemoveWindow(c *gin.Context) {
+	id, ok := windowIDParam(c)
+	if !ok {
+		response.DomainError(c, domain.ErrInvalidInput)
+		return
+	}
+	if err := h.service.RemoveWindow(c.Request.Context(), id); err != nil {
+		response.DomainError(c, err)
+		return
+	}
+	response.OK(c, gin.H{"window_id": id})
+}
+
+// QueueConfig 处理 GET /api/admin/settings/queue。
+// 返回容量、历史上限与两条队列当前人数，前端据此提示缩容限制。
+func (h *Handler) QueueConfig(c *gin.Context) {
+	response.OK(c, h.service.QueueConfig())
+}
+
+// SetCapacity 处理 PATCH /api/admin/settings/queue。
+// 临界值校验放在 service，handler 只保证字段能解析。
+func (h *Handler) SetCapacity(c *gin.Context) {
+	var req struct {
+		Capacity int `json:"capacity"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil {
+		response.DomainError(c, domain.ErrInvalidInput)
+		return
+	}
+	view, err := h.service.SetCapacity(c.Request.Context(), req.Capacity)
+	if err != nil {
+		response.DomainError(c, err)
+		return
+	}
+	response.OK(c, view)
+}
+
 // windowIDParam 从 URL 读取窗口 id。
 func windowIDParam(c *gin.Context) (uint, bool) {
 	id, err := strconv.ParseUint(c.Param("id"), 10, 64)

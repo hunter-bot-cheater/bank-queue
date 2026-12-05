@@ -14,6 +14,7 @@
 | 历史记录 | 每个窗口保留最近 10 条叫号记录，环形缓冲淘汰 |
 | 数据持久化 | 号票、窗口、叫号历史、用户四张表，服务重启后恢复当天状态 |
 | 角色注册 | 注册时选择普通客户、VIP、柜员、管理员，后三种需要各自的邀请口令 |
+| 容量与窗口管理 | 管理员可调整每条队列的等待人数上限，可删除空闲窗口 |
 
 题目之外补充的能力
 
@@ -22,6 +23,7 @@
 - 游客免登录查看实时队列，取号才要求登录
 - 令牌桶限流，登录失败计数与账号锁定
 - 管理员后台，改角色、禁用账号、加窗口、查号票
+- 队列容量可在后台调整，值写入 Redis 的 `queue:capacity`，重启后保持
 - 取号幂等，同一 `request_id` 重复提交只落一张票
 - WebSocket 全量快照加增量补丁，快照按 version 丢弃旧包，定向叫号事件单独去重
 
@@ -270,6 +272,9 @@ go run ./cmd/server
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
 | GET/POST | `/api/admin/windows` | 查看与新增窗口 |
+| DELETE | `/api/admin/windows/:id` | 删除空闲窗口，忙碌或最后一个窗口会被拒绝 |
+| GET | `/api/admin/settings/queue` | 读容量、历史上限与当前等待人数 |
+| PATCH | `/api/admin/settings/queue` | 调整每条队列的等待人数上限 |
 | GET | `/api/admin/users` | 用户列表 |
 | GET | `/api/admin/tickets` | 当日号票 |
 | PATCH | `/api/admin/users/:id/role` | 改角色 |

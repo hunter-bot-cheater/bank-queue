@@ -98,6 +98,10 @@ func DomainError(c *gin.Context, err error) {
 		ErrorWithCode(c, http.StatusConflict, CodeConflict, "队列为空，暂时没有客户可以叫号")
 	case errors.Is(err, domain.ErrWindowNotFound), errors.Is(err, domain.ErrTicketNotFound):
 		ErrorWithCode(c, http.StatusNotFound, CodeNotFound, "窗口或号票不存在")
+	case errors.Is(err, domain.ErrCapacityTooSmall):
+		ErrorWithCode(c, http.StatusConflict, CodeConflict, "当前排队人数超过新容量，请等队列消化后再调整")
+	case errors.Is(err, domain.ErrLastWindow):
+		ErrorWithCode(c, http.StatusConflict, CodeConflict, "至少要保留一个窗口")
 	case errors.Is(err, domain.ErrWindowBusy), errors.Is(err, domain.ErrWindowNotIdle), errors.Is(err, domain.ErrWindowNotBusy), errors.Is(err, domain.ErrWindowNotPaused), errors.Is(err, domain.ErrNotTicketOwner):
 		ErrorWithCode(c, http.StatusConflict, CodeConflict, "当前窗口或号票状态不允许该操作")
 	default:

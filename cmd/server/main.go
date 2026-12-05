@@ -98,6 +98,8 @@ func run() error {
 	if err != nil {
 		return fmt.Errorf("init queue service: %w", err)
 	}
+	// 容量被管理员改过时存在 Redis 里，Restore 之前注入才能读回来。
+	queueService.WithCapacityStore(queue.NewRedisCapacityStore(rdb))
 	restoreCtx, cancelRestore := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancelRestore()
 	if err := queueService.Restore(restoreCtx); err != nil {

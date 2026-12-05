@@ -17,6 +17,9 @@ import (
 	"bank-queue/internal/model"
 )
 
+// maxCapacity 是容量上限，挡住误输入把数组开到几百万格。
+const maxCapacity = 10000
+
 // ServiceConfig 是排队服务的运行参数。
 // Capacity 是每条队列的最大等待人数，HistoryLimit 是每个窗口保留的历史条数。
 type ServiceConfig struct {
@@ -29,13 +32,14 @@ type ServiceConfig struct {
 type Service struct {
 	mu sync.Mutex
 
-	cfg         ServiceConfig
-	clock       Clock
-	store       Store
-	sequencer   Sequencer
-	publisher   EventPublisher
-	businessDay string
-	version     int64
+	cfg           ServiceConfig
+	clock         Clock
+	store         Store
+	sequencer     Sequencer
+	publisher     EventPublisher
+	capacityStore CapacityStore
+	businessDay   string
+	version       int64
 
 	// 两条循环队列各自独立计数，满载判断互不影响。
 	normalQueue *ringQueue
@@ -86,6 +90,13 @@ func NewService(cfg ServiceConfig, clock Clock, store Store, sequencer Sequencer
 	}, nil
 }
 
+// WithCapacityStore 注入容量持久化实现并返回自身。
+// 必须在 Restore 之前调用，否则启动时读不到管理员上次改过的容量。
+func (s *Service) WithCapacityStore(store CapacityStore) *Service {
+	s.capacityStore = store
+	return s
+}
+
 // Restore 在服务启动时从数据库重建运行态。
 // 只恢复当天 WAITING 号票，已叫号与已完成的票留在数据库作为历史。
 // 调用时机是 main 完成依赖装配之后、HTTP 服务开始监听之前。
@@ -93,6 +104,12 @@ func NewService(cfg ServiceConfig, clock Clock, store Store, sequencer Sequencer
 func (s *Service) Restore(ctx context.Context) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+
+	// 先把容量恢复成管理员上次设置的值，再让号票入队。
+	// 顺序反了的话，超过默认容量的号票会被满队列直接丢掉。
+	if err := s.restoreCapacityLocked(ctx); err != nil {
+		return err
+	}
 
 	windows, err := s.store.ListWindows(ctx)
 	if err != nil {
@@ -677,6 +694,115 @@ func (s *Service) AddWindow(ctx context.Context, name string) (*model.Window, er
 	s.histories[window.ID] = newHistoryBuffer(s.cfg.HistoryLimit)
 	event = s.snapshotEventLocked()
 	return window, nil
+}
+
+// RemoveWindow 删除一个空闲窗口，连同它的历史记录。
+// 正在办理的窗口不允许删，否则那个客户既拿不到结果也没有窗口可回；
+// 系统至少保留一个窗口，否则叫号与恢复都无处落脚。
+func (s *Service) RemoveWindow(ctx context.Context, windowID uint) error {
+	s.mu.Lock()
+	var event Event
+	defer func() {
+		s.mu.Unlock()
+		if event.Type != "" {
+			s.publisher.Publish(event)
+		}
+	}()
+
+	window := s.windows[windowID]
+	if window == nil {
+		return domain.ErrWindowNotFound
+	}
+	if window.State == model.WindowBusy {
+		return domain.ErrWindowBusy
+	}
+	if len(s.windows) <= 1 {
+		return domain.ErrLastWindow
+	}
+
+	// 历史与窗口放在同一个事务里删，避免留下查不到窗口名的孤儿记录。
+	if err := s.store.WithTransaction(ctx, func(tx Store) error {
+		if err := tx.DeleteLogsByWindow(ctx, windowID); err != nil {
+			return err
+		}
+		return tx.DeleteWindow(ctx, windowID)
+	}); err != nil {
+		return err
+	}
+
+	delete(s.windows, windowID)
+	delete(s.histories, windowID)
+	event = s.snapshotEventLocked()
+	return nil
+}
+
+// QueueConfig 返回当前容量与两条队列的等待人数，供管理后台展示。
+func (s *Service) QueueConfig() QueueConfigView {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.queueConfigLocked()
+}
+
+// SetCapacity 调整每条队列的最大等待人数。
+// 新容量不能小于当前排队人数，否则缩容会丢掉已取号客户的位置。
+// 改完写回 Redis，重启后仍然沿用；写入失败时内存不变，避免与持久化值不一致。
+func (s *Service) SetCapacity(ctx context.Context, capacity int) (QueueConfigView, error) {
+	if capacity < 1 || capacity > maxCapacity {
+		return QueueConfigView{}, domain.ErrInvalidInput
+	}
+
+	s.mu.Lock()
+	var event Event
+	defer func() {
+		s.mu.Unlock()
+		if event.Type != "" {
+			s.publisher.Publish(event)
+		}
+	}()
+
+	if capacity < s.normalQueue.Size() || capacity < s.vipQueue.Size() {
+		return QueueConfigView{}, domain.ErrCapacityTooSmall
+	}
+	if s.capacityStore != nil {
+		if err := s.capacityStore.Save(ctx, capacity); err != nil {
+			return QueueConfigView{}, err
+		}
+	}
+
+	s.cfg.Capacity = capacity
+	s.normalQueue = resizeRing(s.normalQueue, capacity)
+	s.vipQueue = resizeRing(s.vipQueue, capacity)
+	event = s.snapshotEventLocked()
+	return s.queueConfigLocked(), nil
+}
+
+// queueConfigLocked 组装配置视图，调用方必须持有锁。
+func (s *Service) queueConfigLocked() QueueConfigView {
+	return QueueConfigView{
+		Capacity:      s.cfg.Capacity,
+		HistoryLimit:  s.cfg.HistoryLimit,
+		NormalWaiting: s.normalQueue.Size(),
+		VipWaiting:    s.vipQueue.Size(),
+	}
+}
+
+// restoreCapacityLocked 在启动时读回管理员上次设置的容量。
+// 未设置过时沿用配置文件的值，调用方必须持有锁且队列尚未装数据。
+func (s *Service) restoreCapacityLocked(ctx context.Context) error {
+	if s.capacityStore == nil {
+		return nil
+	}
+	saved, err := s.capacityStore.Load(ctx)
+	if err != nil {
+		return fmt.Errorf("restore capacity: %w", err)
+	}
+	if saved <= 0 || saved == s.cfg.Capacity {
+		return nil
+	}
+	s.cfg.Capacity = saved
+	s.normalQueue = newRingQueue(saved)
+	s.vipQueue = newRingQueue(saved)
+	return nil
 }
 
 // ticketView 把号票转成响应结构并补上窗口名。

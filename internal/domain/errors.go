@@ -34,6 +34,12 @@ var (
 	ErrQueueEmpty = errors.New("queue is empty")
 	// ErrWindowNotFound 表示窗口不存在。
 	ErrWindowNotFound = errors.New("window not found")
+	// ErrCapacityTooSmall 表示新容量装不下当前排队人数。
+	// 缩容会让已取号的客户丢失位置，必须等队列消化后再改。
+	ErrCapacityTooSmall = errors.New("capacity is smaller than current waiting count")
+	// ErrLastWindow 表示要删除的是最后一个窗口。
+	// 系统至少保留一个窗口，否则叫号与恢复都无处落脚。
+	ErrLastWindow = errors.New("cannot remove the last window")
 	// ErrWindowBusy 表示窗口正在办理，必须先完成。
 	ErrWindowBusy = errors.New("window is busy")
 	// ErrWindowNotIdle 表示窗口状态不是空闲。

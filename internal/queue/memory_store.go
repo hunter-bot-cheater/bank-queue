@@ -127,6 +127,25 @@ func (s *MemoryStore) UpdateWindow(_ context.Context, window *model.Window) erro
 	return nil
 }
 
+// DeleteWindow 删除窗口。
+// 关联历史由 DeleteLogsByWindow 处理，两个方法在服务层同一个事务里调用。
+func (s *MemoryStore) DeleteWindow(_ context.Context, id uint) error {
+	if s.FailUpdate {
+		return errMemoryStore
+	}
+	delete(s.Windows, id)
+	return nil
+}
+
+// DeleteLogsByWindow 删除某个窗口的全部历史记录。
+func (s *MemoryStore) DeleteLogsByWindow(_ context.Context, windowID uint) error {
+	if s.FailLog {
+		return errMemoryStore
+	}
+	delete(s.Logs, windowID)
+	return nil
+}
+
 // CreateLog 追加一条历史记录。
 // 主键由当前窗口的记录数推导，只保证测试内唯一。
 func (s *MemoryStore) CreateLog(_ context.Context, log *model.WindowLog) error {
