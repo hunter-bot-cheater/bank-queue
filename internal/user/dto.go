@@ -3,10 +3,13 @@ package user
 import "bank-queue/internal/model"
 
 // RegisterRequest 是注册接口的请求体。
+// Role 为空时按普通客户处理；VIP、柜员、管理员必须同时给出与该角色匹配的邀请口令。
 // 字段校验放在 service，handler 只负责绑定 JSON。
 type RegisterRequest struct {
-	Username string `json:"username"`
-	Password string `json:"password"`
+	Username   string `json:"username"`
+	Password   string `json:"password"`
+	Role       string `json:"role"`
+	InviteCode string `json:"invite_code"`
 }
 
 // LoginRequest 是登录接口的请求体。

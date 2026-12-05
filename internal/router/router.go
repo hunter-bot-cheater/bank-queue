@@ -33,6 +33,7 @@ type Deps struct {
 	RateLimit    config.RateLimitConfig
 	QueueService *queue.Service
 	Login        config.LoginConfig
+	Register     config.RegisterConfig
 	Hub          *realtime.Hub
 	WSOrigins    []string
 }
@@ -89,6 +90,10 @@ func New(deps Deps) (*gin.Engine, error) {
 	userService := user.NewServiceWithLock(userRepo, loginLocker, user.LoginPolicy{
 		MaxFailures: deps.Login.MaxFailures,
 		LockWindow:  deps.Login.LockWindow,
+	}).WithRegisterPolicy(user.RegisterPolicy{
+		VIPCode:    deps.Register.VIPCode,
+		TellerCode: deps.Register.TellerCode,
+		AdminCode:  deps.Register.AdminCode,
 	})
 	sessionService := session.NewService(deps.JWT, deps.Redis)
 	userHandler := user.NewHandler(userService, sessionService)

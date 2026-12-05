@@ -13,15 +13,17 @@
 | 多窗口并发 | 单把互斥锁保护内存队列、Redis 号序与数据库写入 |
 | 历史记录 | 每个窗口保留最近 10 条叫号记录，环形缓冲淘汰 |
 | 数据持久化 | 号票、窗口、叫号历史、用户四张表，服务重启后恢复当天状态 |
+| 角色注册 | 注册时选择普通客户、VIP、柜员、管理员，后三种需要各自的邀请口令 |
 
 题目之外补充的能力
 
 - 双 token 鉴权，access 15 分钟，refresh 7 天，旋转时撤销整个 token family
 - RBAC 四级角色 normal / vip / teller / admin，权限每次读库
+- 游客免登录查看实时队列，取号才要求登录
 - 令牌桶限流，登录失败计数与账号锁定
 - 管理员后台，改角色、禁用账号、加窗口、查号票
 - 取号幂等，同一 `request_id` 重复提交只落一张票
-- WebSocket 全量快照加增量补丁，事件带单调递增 version，客户端丢弃旧包
+- WebSocket 全量快照加增量补丁，快照按 version 丢弃旧包，定向叫号事件单独去重
 
 ## 技术栈
 
@@ -99,7 +101,20 @@ redis:
   db: 1
 ```
 
-`config/config.yaml` 含数据库密码与签名密钥，已写进 `.gitignore`，不会被提交。仓库里保留的 `config/config.example.yaml` 只有占位值。
+还要填三个注册口令，分别对应 VIP、柜员、管理员。三串都要不少于 12 位，留空会导致启动失败
+
+```bash
+openssl rand -base64 12
+```
+
+```yaml
+register:
+  vip_code: "第一串"
+  teller_code: "第二串"
+  admin_code: "第三串"
+```
+
+`config/config.yaml` 含数据库密码、签名密钥与注册口令，已写进 `.gitignore`，不会被提交。仓库里保留的 `config/config.example.yaml` 只有占位值。
 
 ### 3. 启动后端
 
@@ -123,15 +138,24 @@ npm run dev
 
 打开 http://localhost:5173，Vite 已把 `/api` 代理到 8080，WebSocket 也走同一代理。
 
-### 5. 造一个管理员
+### 5. 注册账号
 
-注册只产生 normal 角色，管理端需要手动提权
+打开注册页就能选角色。普通客户直接注册，VIP、柜员、管理员需要输入配置里的对应口令。
+
+| 角色 | 能做什么 | 注册方式 |
+| --- | --- | --- |
+| 普通客户 | 取号、看排队进度 | 直接注册 |
+| VIP 客户 | 取号后有一次优先插队机会 | 选 VIP 并输入 `register.vip_code` |
+| 柜员 | 叫号、完成、暂停、恢复窗口 | 选柜员并输入 `register.teller_code` |
+| 管理员 | 改角色、禁用账号、加窗口、查号票 | 选管理员并输入 `register.admin_code` |
+
+已经注册的账号要换角色，用管理员后台改，或者直接改库
 
 ```bash
 mysql -u root -p -D bank_queue -e "UPDATE users SET role='admin' WHERE username='alice';"
 ```
 
-柜员改成 `role='teller'`，VIP 客户改成 `role='vip'`。角色存在库里，改完刷新页面即可生效。
+角色存在库里，权限每次请求读库，改完刷新页面即可生效，不需要等 token 过期。管理员不能改自己的角色与状态，避免系统失去最后一个管理员。
 
 ## 用 make 简化命令
 
@@ -218,7 +242,7 @@ go run ./cmd/server
 | GET | `/api/queue/ring` | 循环队列内部结构，用于教学展示 |
 | GET | `/api/queue/windows/:id/history` | 窗口最近叫号 |
 | GET | `/api/ws/queue` | WebSocket 订阅，token 可选 |
-| POST | `/api/register` | 注册 |
+| POST | `/api/register` | 注册，`role` 与 `invite_code` 决定账号角色 |
 | POST | `/api/login` | 登录，返回双 token |
 | POST | `/api/auth/refresh` | 刷新 access token |
 | POST | `/api/auth/logout` | 登出并撤销 token family |
@@ -289,3 +313,11 @@ Redis 设了密码但配置里是空串。把 `redis.password` 填上。连不�
 **`listen tcp :8080: bind: address already in use`**
 
 上一个进程还在跑。Windows 用 `netstat -ano | findstr :8080` 找 PID，再 `taskkill /PID <pid> /F`。
+
+**注册时提示「邀请口令不正确」**
+
+口令与该角色不匹配，或者配置里对应的 `register.*_code` 与预期不同。三种角色的口令互相独立，VIP 口令不能用于注册柜员。改完配置需要重启后端。
+
+**页面右上角一直显示「轮询」而不是「实时」**
+
+WebSocket 握手被 Origin 白名单拒绝了。`ws.origins` 里要包含浏览器地址栏里的来源，`localhost` 与 `127.0.0.1` 是两个不同的来源，两个都要写。改完配置需要重启后端。

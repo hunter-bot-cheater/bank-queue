@@ -23,6 +23,16 @@ type Config struct {
 	WS        WSConfig        `mapstructure:"ws"`
 	Queue     QueueConfig     `mapstructure:"queue"`
 	Login     LoginConfig     `mapstructure:"login"`
+	Register  RegisterConfig  `mapstructure:"register"`
+}
+
+// RegisterConfig 描述特殊角色注册所需的邀请口令。
+// 普通客户不需要口令，VIP、柜员、管理员三种角色各有一串独立口令。
+// 口令不设默认值：缺配置时启动直接失败，避免空口令把所有角色都开放出去。
+type RegisterConfig struct {
+	VIPCode    string `mapstructure:"vip_code"`
+	TellerCode string `mapstructure:"teller_code"`
+	AdminCode  string `mapstructure:"admin_code"`
 }
 
 // LoginConfig 描述登录失败锁定策略。
@@ -160,6 +170,9 @@ func bindEnv(v *viper.Viper) error {
 		"jwt.secret",
 		"jwt.access_ttl",
 		"jwt.refresh_ttl",
+		"register.vip_code",
+		"register.teller_code",
+		"register.admin_code",
 	}
 	for _, key := range keys {
 		if err := v.BindEnv(key); err != nil {
@@ -193,6 +206,23 @@ func validate(cfg Config) error {
 	}
 	if cfg.JWT.RefreshTTL <= cfg.JWT.AccessTTL {
 		return errors.New("jwt.refresh_ttl must be longer than access_ttl")
+	}
+
+	// 三个邀请口令都必须配置且不短于 12 位。
+	// 空口令等于把柜员与管理员注册直接开放，拦在启动期比上线后被扫到好。
+	// 报错里带生成命令，和 jwt.secret 的处理保持一致。
+	codes := []struct {
+		name string
+		code string
+	}{
+		{name: "register.vip_code", code: cfg.Register.VIPCode},
+		{name: "register.teller_code", code: cfg.Register.TellerCode},
+		{name: "register.admin_code", code: cfg.Register.AdminCode},
+	}
+	for _, item := range codes {
+		if len(item.code) < 12 {
+			return fmt.Errorf("%s must be at least 12 characters, generate one with: openssl rand -base64 12", item.name)
+		}
 	}
 	if cfg.RateLimit.Capacity <= 0 || cfg.RateLimit.Rate <= 0 {
 		return errors.New("rate_limit.capacity and rate must be positive")

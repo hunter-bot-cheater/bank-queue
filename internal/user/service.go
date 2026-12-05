@@ -2,6 +2,8 @@ package user
 
 import (
 	"context"
+	"crypto/sha256"
+	"crypto/subtle"
 	"log/slog"
 	"regexp"
 	"time"
@@ -20,12 +22,22 @@ type LoginPolicy struct {
 	LockWindow  time.Duration
 }
 
+// RegisterPolicy 保存三种特殊角色的邀请口令。
+// 普通客户不需要口令，VIP、柜员、管理员各用一串独立口令。
+// 口令由 router 从配置注入，服务只负责比对，不读环境变量。
+type RegisterPolicy struct {
+	VIPCode    string
+	TellerCode string
+	AdminCode  string
+}
+
 // Service 处理注册与登录的业务规则。
 // 它只依赖 Repository，密码哈希也在这里完成，handler 不接触 bcrypt。
 type Service struct {
-	repo   Repository
-	locker LoginLocker
-	policy LoginPolicy
+	repo     Repository
+	locker   LoginLocker
+	policy   LoginPolicy
+	register RegisterPolicy
 }
 
 // NewService 创建不带登录锁定的用户服务。
@@ -40,11 +52,26 @@ func NewServiceWithLock(repo Repository, locker LoginLocker, policy LoginPolicy)
 	return &Service{repo: repo, locker: locker, policy: policy}
 }
 
+// WithRegisterPolicy 注入注册邀请口令并返回自身，便于在装配处链式书写。
+// 运行期只读，不提供修改入口，避免口令在服务运行中被改写。
+func (s *Service) WithRegisterPolicy(policy RegisterPolicy) *Service {
+	s.register = policy
+	return s
+}
+
 // Register 创建新用户。
 // 校验在写库之前完成，重复用户名由数据库唯一索引兜底并返回哨兵错误。
+// 角色决定了账号能做什么，必须先按口令确认，再落库。
 func (s *Service) Register(ctx context.Context, req RegisterRequest) (*model.User, error) {
 	if !validUsername(req.Username) || !validPassword(req.Password) {
 		return nil, domain.ErrInvalidInput
+	}
+
+	// 普通客户免口令，VIP、柜员、管理员凭各自口令注册。
+	// 角色不合法与口令错误返回同一个哨兵，调用方无法据此判断哪种角色存在。
+	role, err := s.resolveRole(req.Role, req.InviteCode)
+	if err != nil {
+		return nil, err
 	}
 
 	// bcrypt 把盐和哈希一起写进结果。
@@ -57,7 +84,7 @@ func (s *Service) Register(ctx context.Context, req RegisterRequest) (*model.Use
 	user := &model.User{
 		Username:     req.Username,
 		PasswordHash: string(hash),
-		Role:         domain.RoleNormal,
+		Role:         role,
 		Status:       domain.StatusActive,
 	}
 	// 用户名唯一性最终由数据库索引兜住。
@@ -66,6 +93,43 @@ func (s *Service) Register(ctx context.Context, req RegisterRequest) (*model.Use
 		return nil, err
 	}
 	return user, nil
+}
+
+// resolveRole 把请求里的角色与口令换成允许写入库的最终角色。
+// Role 为空按普通客户处理，旧客户端不传该字段时行为与之前一致。
+// 配置里对应口令为空时一律拒绝，防止漏配配置后开放高权限注册。
+func (s *Service) resolveRole(role string, code string) (string, error) {
+	if role == "" {
+		return domain.RoleNormal, nil
+	}
+
+	var expected string
+	switch role {
+	case domain.RoleNormal:
+		// 普通客户不带口令，显式传了口令也不影响结果。
+		return domain.RoleNormal, nil
+	case domain.RoleVIP:
+		expected = s.register.VIPCode
+	case domain.RoleTeller:
+		expected = s.register.TellerCode
+	case domain.RoleAdmin:
+		expected = s.register.AdminCode
+	default:
+		return "", domain.ErrInviteCodeInvalid
+	}
+
+	if expected == "" || !codeEqual(code, expected) {
+		return "", domain.ErrInviteCodeInvalid
+	}
+	return role, nil
+}
+
+// codeEqual 先取摘要再定长比较，避免按长度与逐字节提前返回泄露口令信息。
+// 直接比较字符串会在第一个不同的字符处退出，攻击者能靠耗时逐位试探。
+func codeEqual(got string, want string) bool {
+	sumGot := sha256.Sum256([]byte(got))
+	sumWant := sha256.Sum256([]byte(want))
+	return subtle.ConstantTimeCompare(sumGot[:], sumWant[:]) == 1
 }
 
 // Login 校验用户名与密码。

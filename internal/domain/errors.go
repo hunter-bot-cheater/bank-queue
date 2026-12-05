@@ -13,6 +13,9 @@ var (
 	ErrUsernameTaken = errors.New("username already taken")
 	// ErrInvalidInput 表示请求字段没有通过基本校验。
 	ErrInvalidInput = errors.New("invalid input")
+	// ErrInviteCodeInvalid 表示注册特殊角色时邀请口令不正确。
+	// 柜员与管理员能操作他人业务，注册必须凭口令，不能自行选择角色。
+	ErrInviteCodeInvalid = errors.New("invite code is invalid")
 	// ErrUserDisabled 表示账号被禁用，不能登录或执行业务。
 	ErrUserDisabled = errors.New("user is disabled")
 	// ErrInvalidRefresh 表示 refresh token 无效、过期或已被撤销。

@@ -111,6 +111,7 @@ func run() error {
 		RateLimit:    cfg.RateLimit,
 		QueueService: queueService,
 		Login:        cfg.Login,
+		Register:     cfg.Register,
 		Hub:          hub,
 		WSOrigins:    cfg.WS.Origins,
 	})

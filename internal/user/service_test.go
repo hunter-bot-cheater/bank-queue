@@ -68,6 +68,64 @@ func TestRegisterDuplicate(t *testing.T) {
 	}
 }
 
+// TestRegisterRole 覆盖注册时的角色与邀请口令校验。
+// 关注三件事：空角色退回普通客户、特殊角色必须匹配各自口令、
+// 口令错误时不能把半成品用户写进库。
+func TestRegisterRole(t *testing.T) {
+	policy := RegisterPolicy{
+		VIPCode:    "vip-code-123456",
+		TellerCode: "teller-code-123456",
+		AdminCode:  "admin-code-123456",
+	}
+
+	tests := []struct {
+		name     string
+		role     string
+		code     string
+		policy   RegisterPolicy
+		wantRole string
+		wantErr  error
+	}{
+		{name: "empty role falls back to normal", role: "", code: "", policy: policy, wantRole: domain.RoleNormal},
+		{name: "normal ignores invite code", role: domain.RoleNormal, code: "whatever", policy: policy, wantRole: domain.RoleNormal},
+		{name: "vip with correct code", role: domain.RoleVIP, code: policy.VIPCode, policy: policy, wantRole: domain.RoleVIP},
+		{name: "vip with wrong code", role: domain.RoleVIP, code: "wrong-code", policy: policy, wantErr: domain.ErrInviteCodeInvalid},
+		{name: "vip without code", role: domain.RoleVIP, code: "", policy: policy, wantErr: domain.ErrInviteCodeInvalid},
+		{name: "teller with correct code", role: domain.RoleTeller, code: policy.TellerCode, policy: policy, wantRole: domain.RoleTeller},
+		{name: "teller with vip code", role: domain.RoleTeller, code: policy.VIPCode, policy: policy, wantErr: domain.ErrInviteCodeInvalid},
+		{name: "admin with correct code", role: domain.RoleAdmin, code: policy.AdminCode, policy: policy, wantRole: domain.RoleAdmin},
+		{name: "unknown role rejected", role: "root", code: policy.AdminCode, policy: policy, wantErr: domain.ErrInviteCodeInvalid},
+		{name: "empty configured code rejects", role: domain.RoleVIP, code: "", policy: RegisterPolicy{}, wantErr: domain.ErrInviteCodeInvalid},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			repo := newFakeRepository()
+			service := NewService(repo).WithRegisterPolicy(tt.policy)
+
+			user, err := service.Register(context.Background(), RegisterRequest{
+				Username:   "alice_01",
+				Password:   "password123",
+				Role:       tt.role,
+				InviteCode: tt.code,
+			})
+			if !errors.Is(err, tt.wantErr) {
+				t.Fatalf("Register() error = %v, want %v", err, tt.wantErr)
+			}
+			if tt.wantErr != nil {
+				// 校验失败时数据库必须没有新用户，否则攻击者能靠重名判断口令是否命中。
+				if len(repo.users) != 0 {
+					t.Fatalf("Register() wrote user on failure, got %d rows", len(repo.users))
+				}
+				return
+			}
+			if user.Role != tt.wantRole {
+				t.Fatalf("Register() role = %s, want %s", user.Role, tt.wantRole)
+			}
+		})
+	}
+}
+
 func TestLogin(t *testing.T) {
 	password := "password123"
 	hash, err := bcrypt.GenerateFromPassword([]byte(password), bcrypt.MinCost)

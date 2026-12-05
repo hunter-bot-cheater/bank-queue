@@ -35,8 +35,10 @@ rate_limit:
   refresh_rate: 10
 
 ws:
+  # 本地开发同时允许 localhost 与 127.0.0.1，两种写法浏览器都常用
   origins:
     - "http://localhost:5173"
+    - "http://127.0.0.1:5173"
 
 queue:
   capacity: 100
@@ -45,3 +47,11 @@ queue:
 login:
   max_failures: 10
   lock_window: 15m
+
+register:
+  # 特殊角色注册口令，普通客户不需要。
+  # 留空或少于 12 位会导致启动失败，生成方式：openssl rand -base64 12
+  # 三个口令必须互不相同，泄露一个不影响另外两个角色。
+  vip_code: ""
+  teller_code: ""
+  admin_code: ""

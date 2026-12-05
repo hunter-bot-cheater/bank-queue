@@ -1,4 +1,4 @@
-.PHONY: help run build test test-cover lint tidy check setup gen-secret db-init db-ping admin web-install web-dev web-build clean
+.PHONY: help run build test test-cover lint tidy check setup gen-secret gen-code db-init db-ping admin web-install web-dev web-build clean
 
 # 显式列出 Go 包，避免 ./... 扫到 web/node_modules 里的第三方 .go 文件
 GO_PKGS := ./cmd/... ./internal/... ./pkg/...
@@ -53,7 +53,12 @@ setup: ## 从示例生成配置文件
 		echo "接下来填 database.dsn 的密码、redis.password，并把下面这行填进 jwt.secret："; \
 		echo; \
 		openssl rand -base64 48 2>/dev/null || head -c 48 /dev/urandom | base64; \
+		echo; \
+		echo "再执行 make gen-code 三次，三串结果分别填进 register.vip_code、teller_code、admin_code"; \
 	fi
+
+gen-code: ## 生成注册邀请口令，粘贴到 register 段的三个字段
+	@openssl rand -base64 12 2>/dev/null || head -c 12 /dev/urandom | base64
 
 gen-secret: ## 生成 JWT 密钥，粘贴到 config/config.yaml 的 jwt.secret
 	@openssl rand -base64 48 2>/dev/null || head -c 48 /dev/urandom | base64

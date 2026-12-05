@@ -3,6 +3,7 @@ package config
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -70,6 +71,17 @@ func TestLoadRejectsShortSecret(t *testing.T) {
 	}
 }
 
+// TestLoadRejectsShortInviteCode 保证邀请口令不会以弱值启动。
+// 口令留空等于开放管理员注册，这里只替换其中一项，确认校验按字段报错。
+func TestLoadRejectsShortInviteCode(t *testing.T) {
+	content := strings.Replace(validConfigYAML, `vip_code: "vip-code-123456"`, `vip_code: "short"`, 1)
+	path := writeConfig(t, content)
+
+	if _, err := Load(path); err == nil {
+		t.Fatal("Load() accepted short register.vip_code")
+	}
+}
+
 func writeConfig(t *testing.T, content string) string {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "config.yaml")
@@ -95,6 +107,10 @@ rate_limit:
   rate: 5
   refresh_capacity: 60
   refresh_rate: 10
+register:
+  vip_code: "vip-code-123456"
+  teller_code: "teller-code-123456"
+  admin_code: "admin-code-123456"
 `
 
 const emptyRedisAddrYAML = `
@@ -106,6 +122,10 @@ jwt:
   secret: "secret-with-enough-bytes-1234567"
   access_ttl: 15m
   refresh_ttl: 168h
+register:
+  vip_code: "vip-code-123456"
+  teller_code: "teller-code-123456"
+  admin_code: "admin-code-123456"
 `
 
 const shortSecretYAML = `
@@ -115,4 +135,8 @@ jwt:
   secret: "short"
   access_ttl: 15m
   refresh_ttl: 168h
+register:
+  vip_code: "vip-code-123456"
+  teller_code: "teller-code-123456"
+  admin_code: "admin-code-123456"
 `

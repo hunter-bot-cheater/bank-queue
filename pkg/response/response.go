@@ -75,6 +75,9 @@ func DomainError(c *gin.Context, err error) {
 		ErrorWithCode(c, http.StatusConflict, CodeConflict, "用户名已被占用")
 	case errors.Is(err, domain.ErrUserDisabled):
 		ErrorWithCode(c, http.StatusForbidden, CodeForbidden, "账号已被禁用")
+	case errors.Is(err, domain.ErrInviteCodeInvalid):
+		// 口令错误与角色不可注册共用一条文案，避免按响应差异枚举可用角色。
+		ErrorWithCode(c, http.StatusForbidden, CodeForbidden, "邀请口令不正确")
 	case errors.Is(err, domain.ErrUserNotFound):
 		ErrorWithCode(c, http.StatusNotFound, CodeNotFound, "用户不存在")
 	case errors.Is(err, domain.ErrUserLocked):
