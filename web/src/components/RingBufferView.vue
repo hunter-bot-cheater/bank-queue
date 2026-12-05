@@ -3,15 +3,16 @@ import { computed } from 'vue'
 import type { RingView } from '@/api/queue'
 import { buildRingCells, ringTail } from '@/utils/ring'
 
-// 循环队列的底层数组可视化。
-// 按真实下标渲染每个格子，head 起点与绕回关系一眼可见，答辩讲 O(1) 入队出队时直接指着讲。
+// 循环队列的可视化。
+// 用一条横向轨道按真实下标铺开格子，队头单独高亮，
+// 空位保持虚线框，一眼能看出有效区间与绕回位置。
 const props = defineProps<{
   title: string
   ring: RingView
 }>()
 
-// 棋盘与队尾位置都由纯函数算，便于单测覆盖绕回逻辑。
-// 格子数量恒等于容量，空队列时全部为虚线框，队头与队尾标签显示占位横线。
+// 格子数量恒等于容量，空队列时全部为虚线框。
+// 有效区间的判断完全由纯函数算，便于单测覆盖绕回逻辑。
 const cells = computed(() => buildRingCells(props.ring))
 
 // tail 为空时返回 -1，模板里显示成横线，不显示 0 以免被当成真实下标。
@@ -25,83 +26,173 @@ const tail = computed(() => {
 </script>
 
 <template>
-  <div class="ring-block">
+  <div class="ring">
     <div class="ring-head">
       <span class="ring-title">{{ title }}</span>
-      <el-tag size="small">长度 {{ ring.size }} / {{ ring.capacity }}</el-tag>
-      <el-tag size="small" type="success">head {{ ring.size === 0 ? '-' : ring.head }}</el-tag>
-      <el-tag size="small" type="warning">tail {{ tail }}</el-tag>
+      <div class="ring-meta">
+        <span>长度 <b class="q-num">{{ ring.size }}</b> / {{ ring.capacity }}</span>
+        <span>head <b class="q-num">{{ ring.size === 0 ? '-' : ring.head }}</b></span>
+        <span>tail <b class="q-num">{{ tail }}</b></span>
+      </div>
     </div>
 
-    <div class="ring-grid">
+    <div class="track">
       <div
         v-for="cell in cells"
         :key="cell.index"
-        class="ring-cell"
-        :class="{ occupied: cell.occupied, head: cell.isHead }"
+        class="cell"
+        :class="{ filled: cell.occupied, head: cell.isHead }"
         :title="`下标 ${cell.index}${cell.occupied ? '' : '（空）'}`"
       >
-        <span class="ring-index">{{ cell.index }}</span>
-        <span class="ring-value">{{ cell.value || '·' }}</span>
+        <span class="idx q-num">{{ cell.index }}</span>
+        <span class="val q-num">{{ cell.value || '空' }}</span>
+        <span v-if="cell.isHead" class="mark">HEAD</span>
       </div>
+    </div>
+
+    <div class="legend">
+      <span><i class="dot filled" />有效数据</span>
+      <span><i class="dot" />空位</span>
+      <span><i class="dot head" />队头，出队从这里取</span>
     </div>
   </div>
 </template>
 
 <style scoped>
-.ring-block {
-  margin-bottom: 12px;
+.ring {
+  padding: 4px 0 14px;
 }
 
 .ring-head {
   display: flex;
-  align-items: center;
-  gap: 8px;
-  margin-bottom: 8px;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 10px;
 }
 
 .ring-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--qb-text);
+}
+
+.ring-meta {
+  display: flex;
+  gap: 14px;
+  font-size: 12px;
+  color: var(--qb-text-tertiary);
+}
+
+.ring-meta b {
+  color: var(--qb-text-secondary);
   font-weight: 600;
 }
 
-.ring-grid {
+/* 轨道按容量自动分列，容量大时格子变窄但仍保持一行内可读 */
+.track {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(64px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(52px, 1fr));
   gap: 8px;
 }
 
-.ring-cell {
+.cell {
+  position: relative;
+  height: 58px;
+  border-radius: 12px;
+  border: 1px dashed var(--qb-line-strong);
+  background: var(--qb-surface-muted);
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  padding: 7px 4px;
-  border: 1px dashed var(--qb-line-strong);
-  border-radius: var(--qb-radius-sm);
-  color: var(--el-text-color-placeholder);
-  background: var(--el-fill-color-blank);
-  font-size: 12px;
-  line-height: 1.4;
-  transition: border-color 0.2s ease, background 0.2s ease;
+  gap: 2px;
+  transition: border-color 0.2s ease, background 0.2s ease, transform 0.2s ease;
 }
 
-.ring-cell.occupied {
+.cell.filled {
   border-style: solid;
-  border-color: var(--el-color-primary);
-  color: var(--el-color-primary);
-  background: var(--el-color-primary-light-9);
+  border-color: rgba(0, 113, 227, 0.35);
+  background: var(--qb-blue-soft);
 }
 
-.ring-cell.head {
-  box-shadow: 0 0 0 2px var(--el-color-success) inset;
+.cell.head {
+  border-color: var(--qb-blue);
+  background: var(--qb-blue);
+  transform: translateY(-2px);
+  box-shadow: 0 6px 16px rgba(0, 113, 227, 0.28);
 }
 
-.ring-index {
+.idx {
   font-size: 10px;
-  opacity: 0.7;
+  color: var(--qb-text-tertiary);
 }
 
-.ring-value {
+.cell.filled .idx {
+  color: rgba(0, 113, 227, 0.7);
+}
+
+.cell.head .idx {
+  color: rgba(255, 255, 255, 0.65);
+}
+
+.val {
+  font-size: 13px;
   font-weight: 600;
+  color: var(--qb-text-tertiary);
+}
+
+.cell.filled .val {
+  color: var(--qb-blue);
+}
+
+.cell.head .val {
+  color: #fff;
+}
+
+/* HEAD 标签贴在格子右上角，比单独一行图例更直观 */
+.mark {
+  position: absolute;
+  top: -7px;
+  right: 6px;
+  padding: 1px 5px;
+  border-radius: 6px;
+  background: var(--qb-text);
+  color: #fff;
+  font-size: 8px;
+  letter-spacing: 0.06em;
+}
+
+.legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 16px;
+  margin-top: 12px;
+  font-size: 11px;
+  color: var(--qb-text-tertiary);
+}
+
+.legend span {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 3px;
+  border: 1px dashed var(--qb-line-strong);
+  background: var(--qb-surface-muted);
+}
+
+.dot.filled {
+  border: 1px solid rgba(0, 113, 227, 0.35);
+  background: var(--qb-blue-soft);
+}
+
+.dot.head {
+  border: 1px solid var(--qb-blue);
+  background: var(--qb-blue);
 }
 </style>

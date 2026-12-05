@@ -66,3 +66,29 @@ export function listWindows(): Promise<AdminWindow[]> {
 export function addWindow(name: string): Promise<AdminWindow> {
   return request({ url: '/admin/windows', method: 'POST', data: { name } })
 }
+
+// deleteWindow 删除窗口，忙碌或只剩一个时后端拒绝。
+// 窗口历史记录会在同一个事务里一起清掉。
+export function deleteWindow(id: number): Promise<unknown> {
+  return request({ url: `/admin/windows/${id}`, method: 'DELETE' })
+}
+
+// QueueConfigView 是队列运行参数与当前人数。
+// normal_waiting 与 vip_waiting 用于提示缩容下限。
+export interface QueueConfigView {
+  capacity: number
+  history_limit: number
+  normal_waiting: number
+  vip_waiting: number
+}
+
+// getQueueConfig 读当前容量，页面打开时调用一次。
+export function getQueueConfig(): Promise<QueueConfigView> {
+  return request({ url: '/admin/settings/queue', method: 'GET' })
+}
+
+// setCapacity 调整每条队列的最大等待人数。
+// 新值小于当前排队人数时后端返回冲突，前端把输入框还原。
+export function setCapacity(capacity: number): Promise<QueueConfigView> {
+  return request({ url: '/admin/settings/queue', method: 'PATCH', data: { capacity } })
+}

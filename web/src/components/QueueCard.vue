@@ -6,7 +6,6 @@ import type { QueueView } from '@/api/queue'
 // 队头（数组第一个号码）单独高亮，后面的号码按顺序排成胶囊，超出容器自动换行。
 const props = defineProps<{
   title: string
-  hint: string
   queue: QueueView
   tone: 'blue' | 'gold'
 }>()
@@ -24,8 +23,6 @@ const empty = computed(() => props.queue.tickets.length === 0)
       </div>
       <div class="queue-count q-num">{{ queue.waiting }} 人</div>
     </header>
-
-    <p class="queue-hint">{{ hint }}</p>
 
     <div v-if="empty" class="queue-empty">暂时无人排队</div>
     <div v-else class="tickets">
@@ -80,16 +77,11 @@ const empty = computed(() => props.queue.tickets.length === 0)
   color: var(--qb-text-secondary);
 }
 
-.queue-hint {
-  margin: 6px 0 16px;
-  font-size: 12px;
-  color: var(--qb-text-tertiary);
-}
-
 .tickets {
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
+  margin-top: 16px;
 }
 
 /* 号码胶囊，队头用实色，其余为浅底 */

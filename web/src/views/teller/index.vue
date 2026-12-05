@@ -166,7 +166,6 @@ function selectWindow(id: number): void {
         <section class="window-panel q-card">
           <div class="panel-head">
             <h2 class="panel-title">窗口列表</h2>
-            <span class="q-muted">点击切换</span>
           </div>
           <div class="window-list">
             <button

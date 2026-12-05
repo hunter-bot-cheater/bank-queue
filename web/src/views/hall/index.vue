@@ -4,11 +4,12 @@ import { useRouter } from 'vue-router'
 import { ElMessage, ElNotification } from 'element-plus'
 import QueueCard from '@/components/QueueCard.vue'
 import RingBufferView from '@/components/RingBufferView.vue'
-import { takeNumber, insertTicket, getRingState } from '@/api/queue'
-import type { RingSnapshot } from '@/api/queue'
+import { takeNumber, insertTicket, getRingState, getWindowHistory } from '@/api/queue'
+import type { RingSnapshot, WindowLogView, WindowView } from '@/api/queue'
+import { formatTime } from '@/utils/format'
 import { useQueueStore } from '@/store/modules/queue'
 import { useUserStore } from '@/store/modules/user'
-import { ticketStatusLabel, windowStateLabel } from '@/utils/labels'
+import { ticketKindLabel, ticketStatusLabel, windowStateLabel } from '@/utils/labels'
 
 const router = useRouter()
 const queue = useQueueStore()
@@ -17,6 +18,11 @@ const user = useUserStore()
 // ring 只在教学区展开时才用到，拉取失败不影响取号。
 const ring = ref<RingSnapshot | null>(null)
 const vipDialog = ref(false)
+// 窗口历史用弹窗展示，任何角色都能看，接口是公开的。
+const historyDialog = ref(false)
+const historyLoading = ref(false)
+const historyWindow = ref<WindowView | null>(null)
+const windowHistory = ref<WindowLogView[]>([])
 // pending 挡住取号按钮的连点，避免短时间内发出两条取号请求。
 const pending = ref(false)
 
@@ -66,6 +72,22 @@ const canInsert = computed(() => {
   }
   return ticket.kind === 'vip' && !ticket.insert_used && ticket.status === 'WAITING'
 })
+
+// openHistory 拉某个窗口最近 10 条叫号记录并打开弹窗。
+// 失败时展示空列表，不弹错误提示，历史属于辅助信息。
+async function openHistory(item: WindowView): Promise<void> {
+  historyWindow.value = item
+  windowHistory.value = []
+  historyDialog.value = true
+  historyLoading.value = true
+  try {
+    windowHistory.value = await getWindowHistory(item.id)
+  } catch {
+    windowHistory.value = []
+  } finally {
+    historyLoading.value = false
+  }
+}
 
 // newRequestID 用浏览器随机源生成，取号重试时靠它保证幂等。
 function newRequestID(): string {
@@ -246,7 +268,7 @@ function waitText(seconds: number): string {
         <template v-else-if="user.profile && !user.isCustomer">
           <span class="q-eyebrow">当前身份</span>
           <h2 class="side-title">{{ user.role === 'admin' ? '管理员' : '柜员' }}</h2>
-          <p class="side-text">该角色不参与排队。叫号与窗口管理请进入对应工作台。</p>
+          <p class="side-text">不参与排队，请进入工作台</p>
           <el-button
             type="primary"
             size="large"
@@ -302,7 +324,7 @@ function waitText(seconds: number): string {
         <template v-else>
           <span class="q-eyebrow">已登录</span>
           <h2 class="side-title">现在取号</h2>
-          <p class="side-text">当前 {{ waiting }} 人等待。取号后可在本页查看叫号进度，号被叫到时会弹出提醒。</p>
+          <p class="side-text">当前 {{ waiting }} 人等待，取号后在此查看进度</p>
           <el-button type="primary" size="large" round class="side-btn" :loading="pending" @click="take">
             立即取号
           </el-button>
@@ -313,25 +335,36 @@ function waitText(seconds: number): string {
 
     <!-- 两条队列并排，队头单独高亮；VIP 用暖色区分 -->
     <section class="queues q-rise q-rise-2">
-      <QueueCard title="普通队列" hint="A 开头" :queue="queue.snapshot.queues.normal" tone="blue" />
-      <QueueCard title="VIP 队列" hint="V 开头，优先叫号" :queue="queue.snapshot.queues.vip" tone="gold" />
+      <QueueCard title="普通队列" :queue="queue.snapshot.queues.normal" tone="blue" />
+      <QueueCard title="VIP 队列" :queue="queue.snapshot.queues.vip" tone="gold" />
     </section>
 
     <!-- 窗口卡只读快照，状态点颜色与标签文案都来自 labels 里的映射 -->
     <section class="windows q-rise q-rise-3">
       <div class="section-head">
         <h2 class="section-title">窗口状态</h2>
-        <span class="q-muted">{{ queue.snapshot.windows.length }} 个窗口</span>
+        <span class="q-muted">点击窗口查看最近叫号</span>
       </div>
       <div class="window-grid">
-        <div v-for="item in queue.snapshot.windows" :key="item.id" class="window-card" :class="item.state.toLowerCase()">
+        <button
+          v-for="item in queue.snapshot.windows"
+          :key="item.id"
+          type="button"
+          class="window-card"
+          :class="item.state.toLowerCase()"
+          @click="openHistory(item)"
+        >
           <div class="window-head">
             <span class="state-dot" />
             <span class="window-name">{{ item.name }}</span>
+            <span class="window-state" :class="item.state.toLowerCase()">
+              {{ windowStateLabel(item.state) }}
+            </span>
           </div>
-          <div class="window-num q-num">{{ item.current_ticket || '空闲' }}</div>
-          <div class="window-state">{{ windowStateLabel(item.state) }}</div>
-        </div>
+          <div class="window-num q-num" :class="{ empty: !item.current_ticket }">
+            {{ item.current_ticket || '—' }}
+          </div>
+        </button>
       </div>
     </section>
 
@@ -343,19 +376,19 @@ function waitText(seconds: number): string {
           <div class="role-grid">
             <div class="role-item">
               <div class="role-name">普通客户</div>
-              <p>可以取号、查看排队进度。注册即得，不需要口令。</p>
+              <p>取号排队，注册即得</p>
             </div>
             <div class="role-item">
               <div class="role-name">VIP 客户</div>
-              <p>取号后有一次优先插队机会，叫号顺序排在普通客户之前。注册时选择 VIP 并输入邀请口令，或由管理员在后台调整。</p>
+              <p>取号后有一次优先插队机会，注册需 VIP 口令</p>
             </div>
             <div class="role-item">
               <div class="role-name">柜员</div>
-              <p>在叫号台执行叫号、完成、暂停与恢复。注册时需要柜员邀请口令。</p>
+              <p>在叫号台叫号与办理业务，注册需柜员口令</p>
             </div>
             <div class="role-item">
               <div class="role-name">管理员</div>
-              <p>管理用户角色、禁用账号、新增窗口、查询当日号票。注册时需要管理员邀请口令，口令由部署者保管。</p>
+              <p>管理用户、窗口与队列容量，注册需管理员口令</p>
             </div>
           </div>
         </el-collapse-item>
@@ -364,14 +397,33 @@ function waitText(seconds: number): string {
           <template v-if="ring">
             <RingBufferView title="普通队列" :ring="ring.normal" />
             <RingBufferView title="VIP 队列" :ring="ring.vip" />
-            <p class="q-muted ring-tip">
-              实线格子是有效数据，绿色描边的是队头 head。下标走到末尾会绕回 0，入队与出队都是 O(1)。
-            </p>
+
           </template>
           <div v-else class="q-muted">布局加载中</div>
         </el-collapse-item>
       </el-collapse>
     </section>
+
+    <el-dialog
+      v-model="historyDialog"
+      :title="historyWindow ? historyWindow.name + ' · 最近叫号' : '最近叫号'"
+      width="520px"
+      align-center
+    >
+      <el-table v-loading="historyLoading" :data="windowHistory" size="small" row-key="called_at">
+        <el-table-column prop="ticket_no" label="号码" width="100" />
+        <el-table-column label="种类" width="90">
+          <template #default="{ row }">{{ ticketKindLabel(row.ticket_kind) }}</template>
+        </el-table-column>
+        <el-table-column label="叫号时间">
+          <template #default="{ row }">{{ formatTime(row.called_at) }}</template>
+        </el-table-column>
+        <el-table-column prop="wait_seconds" label="等待秒数" width="100" />
+      </el-table>
+      <div v-if="!historyLoading && windowHistory.length === 0" class="history-empty">
+        这个窗口还没有叫号记录
+      </div>
+    </el-dialog>
 
     <el-dialog v-model="vipDialog" title="VIP 客户权益" width="440px" align-center>
       <div class="vip-body">
@@ -623,10 +675,15 @@ function waitText(seconds: number): string {
 }
 
 .window-card {
+  width: 100%;
+  border: none;
   background: var(--qb-surface);
   border-radius: var(--qb-radius-md);
   padding: 16px;
   box-shadow: var(--qb-shadow-sm);
+  font-family: inherit;
+  text-align: left;
+  cursor: pointer;
   transition: transform 0.2s ease, box-shadow 0.2s ease;
 }
 
@@ -669,6 +726,25 @@ function waitText(seconds: number): string {
   color: var(--qb-text-secondary);
 }
 
+/* 状态标签靠右，与窗口名同一行，省掉第三行重复文案 */
+.window-state {
+  margin-left: auto;
+  font-size: 11px;
+  color: var(--qb-text-tertiary);
+}
+
+.window-state.idle {
+  color: #248a3d;
+}
+
+.window-state.busy {
+  color: var(--qb-blue);
+}
+
+.window-state.paused {
+  color: #b26a00;
+}
+
 .window-num {
   margin-top: 10px;
   font-size: 24px;
@@ -676,16 +752,10 @@ function waitText(seconds: number): string {
   letter-spacing: -0.02em;
 }
 
-.window-card.idle .window-num {
-  font-size: 16px;
-  font-weight: 500;
+/* 空窗口用短横线占位，避免和状态标签重复说「空闲」 */
+.window-num.empty {
   color: var(--qb-text-tertiary);
-}
-
-.window-state {
-  margin-top: 2px;
-  font-size: 11px;
-  color: var(--qb-text-tertiary);
+  font-weight: 400;
 }
 
 .teaching {
@@ -696,10 +766,11 @@ function waitText(seconds: number): string {
   padding: 4px 20px;
 }
 
+/* 固定两列，四个角色排成 2x2，避免一列三张一列一张的错位 */
 .role-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
-  gap: 18px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 18px 28px;
   padding-bottom: 8px;
 }
 
@@ -716,8 +787,10 @@ function waitText(seconds: number): string {
   color: var(--qb-text-secondary);
 }
 
-.ring-tip {
-  margin: 4px 0 0;
+.history-empty {
+  padding: 18px 0 4px;
+  font-size: 13px;
+  color: var(--qb-text-tertiary);
 }
 
 .vip-list {
@@ -745,6 +818,10 @@ function waitText(seconds: number): string {
 }
 
 @media (max-width: 720px) {
+  .role-grid {
+    grid-template-columns: 1fr;
+  }
+
   .call-row {
     gap: 14px;
   }

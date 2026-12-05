@@ -6,11 +6,15 @@ import {
   listWindows,
   listTickets,
   addWindow,
+  deleteWindow,
+  getQueueConfig,
+  setCapacity,
   updateRole,
   updateStatus,
   type AdminTicket,
   type AdminUser,
   type AdminWindow,
+  type QueueConfigView,
 } from '@/api/admin'
 import { useUserStore } from '@/store/modules/user'
 import { ticketKindLabel, ticketStatusLabel, windowStateLabel } from '@/utils/labels'
@@ -22,6 +26,10 @@ const users = ref<AdminUser[]>([])
 const windows = ref<AdminWindow[]>([])
 const tickets = ref<AdminTicket[]>([])
 const newWindow = reactive({ name: '' })
+// queueConfig 是队列运行参数，容量修改后由接口返回新值覆盖。
+const queueConfig = ref<QueueConfigView | null>(null)
+// capacityInput 是输入框的临时值，保存成功后才与 queueConfig 对齐。
+const capacityInput = ref(1)
 // loading 覆盖三张表的初次加载，pending 只挡新增窗口的连点。
 const loading = ref(false)
 const pending = ref(0)
@@ -56,10 +64,56 @@ async function loadAll(): Promise<void> {
     users.value = await listUsers()
     windows.value = await listWindows()
     tickets.value = await listTickets(ticketQuery.date, ticketQuery.limit)
+    await loadQueueConfig()
   } catch {
     // 错误提示由请求拦截器统一弹出。
   } finally {
     loading.value = false
+  }
+}
+
+// loadQueueConfig 拉容量与当前排队人数。
+// 单独抽出来，删除窗口或改容量后可以只刷新这一块。
+async function loadQueueConfig(): Promise<void> {
+  try {
+    queueConfig.value = await getQueueConfig()
+    capacityInput.value = queueConfig.value.capacity
+  } catch {
+    // 读失败时保留上一次的值，容量卡退化成只读展示。
+  }
+}
+
+// saveCapacity 保存新容量。
+// 缩到小于当前排队人数时后端拒绝，这里只负责把错误交给拦截器提示。
+async function saveCapacity(): Promise<void> {
+  try {
+    queueConfig.value = await setCapacity(capacityInput.value)
+    capacityInput.value = queueConfig.value.capacity
+    ElMessage.success('容量已更新，立即生效')
+  } catch {
+    // 错误提示由请求拦截器统一弹出。
+  }
+}
+
+// removeWindow 删除窗口，忙碌与最后一个窗口由后端拒绝。
+// 前端提前禁用按钮，用户仍可能在快照更新前点到，所以错误提示要保留。
+async function removeWindow(row: AdminWindow): Promise<void> {
+  try {
+    await ElMessageBox.confirm(
+      `删除 ${row.name}？该窗口的历史叫号记录会一并清除。`,
+      '删除窗口',
+      { confirmButtonText: '删除', cancelButtonText: '取消', type: 'warning' },
+    )
+  } catch {
+    return
+  }
+  try {
+    await deleteWindow(row.id)
+    windows.value = windows.value.filter((item) => item.id !== row.id)
+    ElMessage.success('窗口已删除')
+    await loadQueueConfig()
+  } catch {
+    // 错误提示由请求拦截器统一弹出。
   }
 }
 
@@ -159,7 +213,7 @@ onMounted(() => {
         <span class="q-eyebrow">管理员</span>
         <h1 class="q-title">管理后台</h1>
       </div>
-      <span class="q-muted">改角色即时生效</span>
+
     </header>
 
     <section v-if="!allowed" class="no-access q-card">
@@ -184,6 +238,33 @@ onMounted(() => {
           <span class="summary-value q-num">{{ tickets.length }}</span>
           <span class="summary-label">当日号票</span>
         </div>
+      </section>
+
+      <!-- 队列容量：改的是每条队列能容纳的等待人数，改完立即生效 -->
+      <section class="q-card panel">
+        <div class="panel-head">
+          <h2 class="panel-title">队列容量</h2>
+          <span class="q-muted">每条队列上限</span>
+        </div>
+        <div class="capacity-row">
+          <div class="capacity-stat">
+            <span class="capacity-value q-num">{{ queueConfig ? queueConfig.capacity : '—' }}</span>
+            <span class="capacity-label">当前容量</span>
+          </div>
+          <div class="capacity-stat">
+            <span class="capacity-value q-num">{{ queueConfig ? queueConfig.normal_waiting : '—' }}</span>
+            <span class="capacity-label">普通队列等待</span>
+          </div>
+          <div class="capacity-stat">
+            <span class="capacity-value q-num">{{ queueConfig ? queueConfig.vip_waiting : '—' }}</span>
+            <span class="capacity-label">VIP 队列等待</span>
+          </div>
+          <div class="capacity-form">
+            <el-input-number v-model="capacityInput" :min="1" :max="10000" :step="10" />
+            <el-button type="primary" round @click="saveCapacity">保存</el-button>
+          </div>
+        </div>
+        <p class="capacity-hint">新容量不能小于当前排队人数，缩容前请等队列消化</p>
       </section>
 
       <section class="q-card panel">
@@ -256,6 +337,18 @@ onMounted(() => {
             </template>
           </el-table-column>
           <el-table-column prop="current_ticket" label="当前客户" />
+          <el-table-column label="操作" width="90" align="right">
+            <template #default="{ row }">
+              <el-button
+                link
+                type="danger"
+                :disabled="row.state === 'BUSY' || windows.length <= 1"
+                @click="removeWindow(row)"
+              >
+                删除
+              </el-button>
+            </template>
+          </el-table-column>
         </el-table>
       </section>
 
@@ -370,6 +463,42 @@ onMounted(() => {
   font-weight: 600;
 }
 
+.capacity-row {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr)) auto;
+  gap: 20px;
+  align-items: center;
+}
+
+.capacity-stat {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.capacity-value {
+  font-size: 26px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+}
+
+.capacity-label {
+  font-size: 12px;
+  color: var(--qb-text-secondary);
+}
+
+.capacity-form {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.capacity-hint {
+  margin: 14px 0 0;
+  font-size: 12px;
+  color: var(--qb-text-tertiary);
+}
+
 @media (max-width: 720px) {
   .page-head {
     flex-direction: column;
@@ -378,6 +507,14 @@ onMounted(() => {
 
   .summary {
     grid-template-columns: 1fr;
+  }
+
+  .capacity-row {
+    grid-template-columns: 1fr 1fr;
+  }
+
+  .capacity-form {
+    grid-column: 1 / -1;
   }
 
   .inline-form {
