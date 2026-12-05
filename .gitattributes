@@ -1,0 +1,5 @@
+# 仓库内统一 LF，Windows 检出时由 git 自行转换，避免 gofmt 与 CI 结果不一致
+* text=auto eol=lf
+*.png binary
+*.jpg binary
+*.ico binary

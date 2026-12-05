@@ -1,0 +1,39 @@
+server:
+  addr: ":8080"
+  mode: debug
+
+database:
+  dsn: "root:root@tcp(127.0.0.1:3306)/bank_queue?parseTime=true&loc=Local&charset=utf8mb4"
+  max_open_conns: 10
+  max_idle_conns: 5
+  conn_max_lifetime: 30m
+
+redis:
+  addr: "127.0.0.1:6379"
+  password: ""
+  # 用 1 号库，0 号库留给其它项目，避免刷新登记与限流键互相干扰
+  db: 1
+  pool_size: 20
+
+jwt:
+  secret: "dev-secret-change-me-please-32bytes"
+  access_ttl: 15m
+  refresh_ttl: 168h
+
+rate_limit:
+  capacity: 20
+  rate: 5
+  refresh_capacity: 60
+  refresh_rate: 10
+
+ws:
+  origins:
+    - "http://localhost:5173"
+
+queue:
+  capacity: 100
+  history_limit: 10
+
+login:
+  max_failures: 10
+  lock_window: 15m
