@@ -188,11 +188,15 @@ def simulate(day, arrivals, close_hour):
     return records
 
 
-def fmt(day, seconds):
+def moment_of(day, seconds):
+    """把当天的第几秒转成带毫秒的时刻，毫秒只影响显示，不参与业务计算。"""
     base = datetime.strptime(day, "%Y-%m-%d")
-    moment = base + timedelta(seconds=seconds)
-    millis = random.randint(0, 999)
-    return moment.strftime("%Y-%m-%d %H:%M:%S") + ".%03d" % millis
+    return base + timedelta(seconds=seconds, milliseconds=random.randint(0, 999))
+
+
+def fmt(moment):
+    """按 MySQL datetime(3) 需要的精度输出。"""
+    return moment.strftime("%Y-%m-%d %H:%M:%S") + ".%03d" % (moment.microsecond // 1000)
 
 
 def main():
@@ -217,13 +221,19 @@ def main():
         records = simulate(day, arrivals, close_hour)
         insert_count = 0
         wait_sum = 0
+        waits = []
         for r in records:
             ticket_no = ("V%04d" % r["seq"]) if r["kind"] == "vip" else ("A%04d" % r["seq"])
             # 少量 VIP 客户中途用过一次插队，字段留痕迹，方便演示插队标识。
             insert_used = 1 if (r["kind"] == "vip" and random.random() < 0.22) else 0
-            created = fmt(day, r["created"])
-            called = fmt(day, r["called"])
-            completed = fmt(day, r["completed"])
+            created_at = moment_of(day, r["created"])
+            called_at = moment_of(day, r["called"])
+            completed_at = moment_of(day, r["completed"])
+            # 等待秒数按最终写库的时间算，避免和「叫号时间减取号时间」差出一秒。
+            wait_seconds = int((called_at - created_at).total_seconds())
+            created = fmt(created_at)
+            called = fmt(called_at)
+            completed = fmt(completed_at)
             request_id = "%032x" % random.getrandbits(128)
             ticket_rows.append(
                 "('%s','%s',%d,'%s',%d,'%s','DONE',%d,%d,'%s','%s','%s')"
@@ -232,12 +242,12 @@ def main():
             )
             log_rows.append(
                 "(%d,'%s','%s',%d,'%s','%s')"
-                % (r["window_id"], ticket_no, r["kind"], r["wait"], called, completed)
+                % (r["window_id"], ticket_no, r["kind"], wait_seconds, called, completed)
             )
             insert_count += 1
-            wait_sum += r["wait"]
-        summary.append((day, insert_count, wait_sum // max(1, insert_count),
-                        min([r["wait"] for r in records]), max([r["wait"] for r in records])))
+            wait_sum += wait_seconds
+            waits.append(wait_seconds)
+        summary.append((day, insert_count, wait_sum // max(1, insert_count), min(waits), max(waits)))
 
     for i in range(0, len(ticket_rows), 200):
         chunk = ticket_rows[i:i + 200]
