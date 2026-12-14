@@ -23,3 +23,12 @@ export function formatTime(value?: string): string {
 function pad(value: number): string {
   return String(value).padStart(2, '0')
 }
+
+// formatDate 把日期对象转成本地时区的 YYYY-MM-DD。
+// 后端按 business_date 过滤号票，参数格式必须与它一致，不能带时间与斜杠。
+export function formatDate(value: Date): string {
+  const year = String(value.getFullYear())
+  const month = pad(value.getMonth() + 1)
+  const day = pad(value.getDate())
+  return `${year}-${month}-${day}`
+}

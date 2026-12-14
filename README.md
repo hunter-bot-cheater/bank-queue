@@ -289,6 +289,22 @@ cd web && npm run lint && npm run type-check && npm run test
 
 后端测试用 miniredis 替身，不依赖真实 Redis。需要真实 MySQL 的集成测试由 `TEST_MYSQL_DSN` 环境变量控制，未设置时跳过。CI 在 `.github/workflows/ci.yml`，跑 gofmt、go vet、golangci-lint、`go test -race` 与前端三段校验。
 
+## 多账号本地联调
+
+同一浏览器开多个标签页，分别登录客户、VIP、柜员、管理员，验证取号、叫号、插队、暂停与容量调整是否联动。
+
+```bash
+# 新库先造测试账号（已存在会跳过），密码统一 12345678
+bash scripts/seed_accounts.sh
+
+# 一条命令跑完整个联动链路，只用 Python 标准库
+python scripts/multi_account_demo.py
+```
+
+登录态存在 `sessionStorage` 而不是 `localStorage`，按标签页隔离，所以一个标签页一个账号，刷新不掉线。开发模式下登录页有四个「演示账号」按钮，点一下自动分配一个没被其它标签页占用的账号并登录：01 被占就换 02，依次类推，标签页关掉后账号自动释放。也可以用 `/login?as=teller_01` 预填。
+
+Postman 集合在 `docs/postman/`，导入后按「认证 → 客户 → 柜员 → 管理员」顺序执行即可，令牌自动写进集合变量。完整剧本、接口清单、环境复位与排错见 `docs/多账号联动测试手册.md`。
+
 ## 常见问题
 
 **`go run` 报 no Go files**

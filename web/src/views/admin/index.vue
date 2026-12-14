@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref } from 'vue'
+import { computed, reactive, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import {
   listUsers,
@@ -18,7 +18,8 @@ import {
 } from '@/api/admin'
 import { useUserStore } from '@/store/modules/user'
 import { ticketKindLabel, ticketStatusLabel, windowStateLabel } from '@/utils/labels'
-import { formatTime } from '@/utils/format'
+import { formatDate, formatTime } from '@/utils/format'
+import router from '@/router'
 
 const user = useUserStore()
 
@@ -34,9 +35,33 @@ const capacityInput = ref(1)
 const loading = ref(false)
 const pending = ref(0)
 
-// 号票查询条件。日期默认为空表示不过滤，条数上限默认 50。
-// 这两个值直接作为查询参数发给后端，前端不做二次过滤。
-const ticketQuery = reactive({ date: '', limit: 50 })
+// 号票查询条件。日期默认当天，页面上的「当日号票」才不会把历史记录算进来。
+// 改成其它日期后，概览数字与表格一起变成那一天的记录。
+// 条数上限 200 只影响表格一次能看到多少，不影响当天的排队业务量。
+const ticketQuery = reactive({ date: formatDate(new Date()), limit: 200 })
+
+// ticketScopeLabel 让概览卡的字面跟着筛选日期走。
+// 查历史日期时仍写「当日号票」会误导，改成「该日号票」。
+const ticketScopeLabel = computed<string>(() => {
+  if (ticketQuery.date === formatDate(new Date())) {
+    return '当日号票'
+  }
+  return '所选日期号票'
+})
+
+// 号票表每页 10 条，后端已按最新在前返回，前端只负责切片。
+const TICKET_PAGE_SIZE = 10
+const ticketPage = ref(1)
+
+// ticketRows 是号票表当前页的数据，页码越界时返回空列表。
+const ticketRows = computed<AdminTicket[]>(() => {
+  const rows: AdminTicket[] = []
+  const start = (ticketPage.value - 1) * TICKET_PAGE_SIZE
+  for (let i = start; i < start + TICKET_PAGE_SIZE && i < tickets.value.length; i++) {
+    rows.push(tickets.value[i])
+  }
+  return rows
+})
 
 const roleOptions = [
   { label: '普通用户', value: 'normal' },
@@ -185,6 +210,14 @@ async function loadTickets(): Promise<void> {
   } catch {
     // 错误提示由请求拦截器统一弹出。
   }
+  // 重新查询后回到第一页，避免停在新结果里不存在的页码。
+  ticketPage.value = 1
+}
+
+// relogin 清掉失效票据再回登录页，供账号状态未确认时使用。
+function relogin(): void {
+  user.resetToken()
+  void router.push({ path: '/login', query: { redirect: '/admin' } })
 }
 
 // roleLabel 把角色常量换成中文，用于确认弹窗文案。
@@ -199,11 +232,16 @@ function roleLabel(role: string): string {
 
 // 首屏只在有权限时拉数据。
 // 普通用户误入 /admin 时不发请求，页面直接显示无权限提示。
-onMounted(() => {
-  if (allowed.value) {
+// allowed 依赖 profile，刷新页面时 profile 可能还没回来。
+// 用 watch 加 immediate 代替 onMounted，角色就绪后再拉数据，避免首屏三张表都是空的。
+const loaded = ref(false)
+watch(allowed, (ok) => {
+  if (ok && !loaded.value) {
+    loaded.value = true
     void loadAll()
   }
-})
+}, { immediate: true })
+
 </script>
 
 <template>
@@ -217,10 +255,19 @@ onMounted(() => {
     </header>
 
     <section v-if="!allowed" class="no-access q-card">
-      <h2>当前账号没有管理员权限</h2>
-      <p class="q-muted">
-        管理后台需要管理员角色。如需开通，请使用管理员邀请口令注册新账号，或联系现有管理员调整角色。
-      </p>
+      <!-- 有 token 却拿不到资料，说明账号被禁用或登录已失效，
+           这时说「没有管理员权限」会让人以为要重新申请角色 -->
+      <template v-if="user.token && !user.profile">
+        <h2>账号状态未确认</h2>
+        <p class="q-muted">登录信息已失效或账号已被禁用，重新登录后再进入管理后台</p>
+        <el-button type="primary" round @click="relogin">重新登录</el-button>
+      </template>
+      <template v-else>
+        <h2>当前账号没有管理员权限</h2>
+        <p class="q-muted">
+          管理后台需要管理员角色。如需开通，请使用管理员邀请口令注册新账号，或联系现有管理员调整角色。
+        </p>
+      </template>
     </section>
 
     <template v-else>
@@ -236,7 +283,7 @@ onMounted(() => {
         </div>
         <div class="summary-item q-card">
           <span class="summary-value q-num">{{ tickets.length }}</span>
-          <span class="summary-label">当日号票</span>
+          <span class="summary-label">{{ ticketScopeLabel }}</span>
         </div>
       </section>
 
@@ -355,7 +402,7 @@ onMounted(() => {
       <section class="q-card panel">
         <div class="panel-head">
           <h2 class="panel-title">号票记录</h2>
-          <span class="q-muted">最多显示 {{ ticketQuery.limit }} 条</span>
+          <span class="q-muted">最新在前，最多 {{ ticketQuery.limit }} 条</span>
         </div>
         <div class="inline-form">
           <el-date-picker
@@ -367,7 +414,7 @@ onMounted(() => {
           />
           <el-button type="primary" round @click="loadTickets">查询</el-button>
         </div>
-        <el-table :data="tickets" size="small" row-key="ticket_no">
+        <el-table :data="ticketRows" size="small" row-key="ticket_no">
           <el-table-column prop="ticket_no" label="号码" width="110" />
           <el-table-column label="种类" width="100">
             <template #default="{ row }">{{ ticketKindLabel(row.kind) }}</template>
@@ -383,6 +430,16 @@ onMounted(() => {
             <template #default="{ row }">{{ formatTime(row.called_at) }}</template>
           </el-table-column>
         </el-table>
+        <!-- 记录默认最新在前分页展示，页大小 10 条 -->
+        <el-pagination
+          v-if="tickets.length > TICKET_PAGE_SIZE"
+          v-model:current-page="ticketPage"
+          class="table-pager"
+          :page-size="TICKET_PAGE_SIZE"
+          :total="tickets.length"
+          layout="total, prev, pager, next"
+          small
+        />
       </section>
     </template>
   </div>
@@ -450,6 +507,11 @@ onMounted(() => {
 
 .inline-input {
   width: 220px;
+}
+
+.table-pager {
+  margin-top: 12px;
+  justify-content: flex-end;
 }
 
 .no-access {

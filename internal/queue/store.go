@@ -31,6 +31,7 @@ type Store interface {
 
 // Sequencer 生成每日号序。
 // Redis INCR 保证并发取号拿到的序号不重复，数据库唯一索引再做兜底。
+// 实现在 sequencer.go，由 router 装配后注入 service。
 type Sequencer interface {
 	Next(ctx context.Context, businessDate, kind string) (int, error)
 }

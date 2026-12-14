@@ -249,14 +249,32 @@ func TestPauseResumeStateMachine(t *testing.T) {
 	if windowView(t, service.Snapshot(), 1).State != model.WindowPaused {
 		t.Fatal("window did not enter PAUSED")
 	}
-	if err := service.Pause(t.Context(), 1); !errors.Is(err, domain.ErrWindowNotIdle) {
-		t.Fatalf("Pause(paused) error = %v, want ErrWindowNotIdle", err)
+	if err := service.Pause(t.Context(), 1); !errors.Is(err, domain.ErrWindowAlreadyPaused) {
+		t.Fatalf("Pause(paused) error = %v, want ErrWindowAlreadyPaused", err)
 	}
 	if err := service.Resume(t.Context(), 1); err != nil {
 		t.Fatalf("Resume() error = %v", err)
 	}
 	if windowView(t, service.Snapshot(), 1).State != model.WindowIdle {
 		t.Fatal("window did not return to IDLE")
+	}
+}
+
+func TestPauseOnBusyWindowReportsBusy(t *testing.T) {
+	store := NewMemoryStore()
+	clock := &fixedClock{now: time.Date(2026, 12, 4, 10, 0, 0, 0, time.UTC)}
+	service, _, _ := newTestService(t, store, clock)
+	service.TakeNumber(t.Context(), 7, domain.RoleNormal, "req-1")
+	if _, err := service.Call(t.Context(), 1); err != nil {
+		t.Fatalf("Call() error = %v", err)
+	}
+
+	// 办理中的窗口点暂停，提示必须是「正在办理」而不是「无法叫号」。
+	if err := service.Pause(t.Context(), 1); !errors.Is(err, domain.ErrWindowBusy) {
+		t.Fatalf("Pause(busy) error = %v, want ErrWindowBusy", err)
+	}
+	if windowView(t, service.Snapshot(), 1).State != model.WindowBusy {
+		t.Fatal("busy window changed state after rejected pause")
 	}
 }
 
@@ -296,6 +314,73 @@ func TestCompleteWritesHistoryAndFreesWindow(t *testing.T) {
 	}
 	if _, err := service.Complete(t.Context(), 1); !errors.Is(err, domain.ErrWindowNotBusy) {
 		t.Fatalf("Complete(idle) error = %v, want ErrWindowNotBusy", err)
+	}
+}
+
+func TestTicketStaysVisibleAfterCallAndComplete(t *testing.T) {
+	store := NewMemoryStore()
+	base := time.Date(2026, 12, 4, 10, 0, 0, 0, time.UTC)
+	clock := &stepClock{now: base, step: time.Minute}
+	service, _, _ := newTestService(t, store, clock)
+
+	if _, err := service.TakeNumber(t.Context(), 7, domain.RoleNormal, "req-1"); err != nil {
+		t.Fatalf("TakeNumber() error = %v", err)
+	}
+	// 号票离开队列后仍占着用户，页面要能看到「已被叫号」，也不能再取一张。
+	if _, err := service.Call(t.Context(), 1); err != nil {
+		t.Fatalf("Call() error = %v", err)
+	}
+	called := service.MyTicket(7)
+	if called == nil || called.Status != model.TicketCalled {
+		t.Fatalf("MyTicket() after call = %+v, want CALLED", called)
+	}
+	if _, err := service.TakeNumber(t.Context(), 7, domain.RoleNormal, "req-2"); !errors.Is(err, domain.ErrActiveTicketExists) {
+		t.Fatalf("TakeNumber(called) error = %v, want ErrActiveTicketExists", err)
+	}
+
+	// 业务办结后返回结束状态，页面显示「本次办理已结束」，此时才允许再取号。
+	if _, err := service.Complete(t.Context(), 1); err != nil {
+		t.Fatalf("Complete() error = %v", err)
+	}
+	done := service.MyTicket(7)
+	if done == nil || done.Status != model.TicketDone {
+		t.Fatalf("MyTicket() after complete = %+v, want DONE", done)
+	}
+	if _, err := service.TakeNumber(t.Context(), 7, domain.RoleNormal, "req-3"); err != nil {
+		t.Fatalf("TakeNumber() after done error = %v", err)
+	}
+}
+
+func TestWindowHistoryNewestFirstAndAvgWait(t *testing.T) {
+	store := NewMemoryStore()
+	base := time.Date(2026, 12, 4, 10, 0, 0, 0, time.UTC)
+	clock := &stepClock{now: base, step: time.Minute}
+	service, _, _ := newTestService(t, store, clock)
+
+	// 依次取号并叫号两次，第二条记录的叫号时间更晚，应排在前面。
+	for i := 1; i <= 2; i++ {
+		userID := uint(6 + i)
+		if _, err := service.TakeNumber(t.Context(), userID, domain.RoleNormal, "req-"+string(rune('0'+i))); err != nil {
+			t.Fatalf("TakeNumber(%d) error = %v", i, err)
+		}
+		if _, err := service.Call(t.Context(), 1); err != nil {
+			t.Fatalf("Call(%d) error = %v", i, err)
+		}
+		if _, err := service.Complete(t.Context(), 1); err != nil {
+			t.Fatalf("Complete(%d) error = %v", i, err)
+		}
+	}
+
+	history := service.WindowHistory(1)
+	if len(history) != 2 {
+		t.Fatalf("history length = %d, want 2", len(history))
+	}
+	if history[0].TicketNo != "A0002" {
+		t.Fatalf("history[0] = %s, want A0002", history[0].TicketNo)
+	}
+	view := windowView(t, service.Snapshot(), 1)
+	if view.AvgWaitSeconds <= 0 {
+		t.Fatalf("AvgWaitSeconds = %d, want positive", view.AvgWaitSeconds)
 	}
 }
 
@@ -526,6 +611,44 @@ func TestRestoreKeepsCalledTicketForBusyWindow(t *testing.T) {
 
 // TestRestoreRepairsBusyWindowWithoutTicket 验证数据漂移时窗口被修回 IDLE。
 // 否则这个窗口既叫不了号也完成不了，演示时直接卡住。
+func TestRestoreCompletesOrphanCalledTicket(t *testing.T) {
+	store := NewMemoryStore()
+	now := time.Date(2026, 12, 4, 10, 0, 0, 0, time.UTC)
+	calledAt := now.Add(5 * time.Minute)
+	windowID := uint(1)
+	// 窗口已经空闲，号票却还停在 CALLED，这是进程在叫号后、完成前退出的残留。
+	store.Windows[1] = &model.Window{ID: 1, Name: "1号窗口", State: model.WindowIdle}
+	store.Tickets["A0001"] = &model.Ticket{
+		ID: 1, TicketNo: "A0001", Kind: model.TicketNormal, Seq: 1,
+		BusinessDate: "2026-12-04", UserID: 9, RequestID: "req-1",
+		Status: model.TicketCalled, WindowID: &windowID,
+		CreatedAt: now, CalledAt: &calledAt,
+	}
+
+	service, err := NewService(
+		ServiceConfig{Capacity: 3, HistoryLimit: 2},
+		&fixedClock{now: now},
+		store,
+		&countingSequencer{},
+		&spyPublisher{},
+	)
+	if err != nil {
+		t.Fatalf("NewService() error = %v", err)
+	}
+	if err := service.Restore(t.Context()); err != nil {
+		t.Fatalf("Restore() error = %v", err)
+	}
+
+	// 残留票补成已完成后，本人看到的应是结束状态，并且可以正常再取号。
+	mine := service.MyTicket(9)
+	if mine == nil || mine.Status != model.TicketDone {
+		t.Fatalf("MyTicket() = %+v, want DONE", mine)
+	}
+	if _, err := service.TakeNumber(t.Context(), 9, domain.RoleNormal, "req-2"); err != nil {
+		t.Fatalf("TakeNumber() after repair error = %v", err)
+	}
+}
+
 func TestRestoreRepairsBusyWindowWithoutTicket(t *testing.T) {
 	store := NewMemoryStore()
 	now := time.Date(2026, 12, 4, 10, 0, 0, 0, time.UTC)

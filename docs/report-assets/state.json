@@ -1,0 +1,64 @@
+{
+  "tokens": {
+    "admin_01": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJ1c2VyX2lkIjoxMywidG9rZW5fdHlwZSI6ImFjY2VzcyIsImlzcyI6ImJhbmstcXVldWUiLCJzdWIiOiIxMyIsImV4cCI6MTc5NjY2MzIxNSwiaWF0IjoxNzk2NjYyMzE1fQ.PPY6qS11IZ8KBJzcg1GqI7OlgxmTEu4Yr1xK7cSN6ck",
+    "teller_01": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJ1c2VyX2lkIjoxNCwidG9rZW5fdHlwZSI6ImFjY2VzcyIsImlzcyI6ImJhbmstcXVldWUiLCJzdWIiOiIxNCIsImV4cCI6MTc5NjY2MzIxNSwiaWF0IjoxNzk2NjYyMzE1fQ.mgE7uWesdfu_Al8WiJR3iKKLLpfgEJJAVLCE0d6tuzc",
+    "teller_02": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJ1c2VyX2lkIjoxNSwidG9rZW5fdHlwZSI6ImFjY2VzcyIsImlzcyI6ImJhbmstcXVldWUiLCJzdWIiOiIxNSIsImV4cCI6MTc5NjY2MzIxNiwiaWF0IjoxNzk2NjYyMzE2fQ.pnqAZqWFF4TJ2bYcTLvtlr13WfkeRFUYqRxGgLDlXfQ",
+    "vip_01": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJ1c2VyX2lkIjoxNiwidG9rZW5fdHlwZSI6ImFjY2VzcyIsImlzcyI6ImJhbmstcXVldWUiLCJzdWIiOiIxNiIsImV4cCI6MTc5NjY2MzIxNiwiaWF0IjoxNzk2NjYyMzE2fQ.zMihBVg00LDTeF9iqQ4LZz-qVqNkwRtL42HgZjKPmMY",
+    "cust_01": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJ1c2VyX2lkIjoxNywidG9rZW5fdHlwZSI6ImFjY2VzcyIsImlzcyI6ImJhbmstcXVldWUiLCJzdWIiOiIxNyIsImV4cCI6MTc5NjY2MzIxNiwiaWF0IjoxNzk2NjYyMzE2fQ.ShoPc3jCU6HmHRG-kQd97d8fQV-PdPVe6GUkZYDsJUQ",
+    "cust_02": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJ1c2VyX2lkIjoxOCwidG9rZW5fdHlwZSI6ImFjY2VzcyIsImlzcyI6ImJhbmstcXVldWUiLCJzdWIiOiIxOCIsImV4cCI6MTc5NjY2MzIxNiwiaWF0IjoxNzk2NjYyMzE2fQ.0cWoy_2GEz4Aj0xFn_Cb4GJi9zZJWWCiT0X2u0jIaWo",
+    "cust_03": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJ1c2VyX2lkIjoxOSwidG9rZW5fdHlwZSI6ImFjY2VzcyIsImlzcyI6ImJhbmstcXVldWUiLCJzdWIiOiIxOSIsImV4cCI6MTc5NjY2MzIxNiwiaWF0IjoxNzk2NjYyMzE2fQ.rZ592wB1HK2uu-HkXGLnALAta_ovznwXCaAsUGedIfs",
+    "cust_04": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJ1c2VyX2lkIjoyMCwidG9rZW5fdHlwZSI6ImFjY2VzcyIsImlzcyI6ImJhbmstcXVldWUiLCJzdWIiOiIyMCIsImV4cCI6MTc5NjY2MzIxNiwiaWF0IjoxNzk2NjYyMzE2fQ.dwpC0mBh2hqW7AA5ZrBb5zPb5KJZTMJhjS9J8TMeAi0",
+    "cust_05": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJ1c2VyX2lkIjoyMSwidG9rZW5fdHlwZSI6ImFjY2VzcyIsImlzcyI6ImJhbmstcXVldWUiLCJzdWIiOiIyMSIsImV4cCI6MTc5NjY2MzIxNiwiaWF0IjoxNzk2NjYyMzE2fQ.xbXrdRXWKMWejJwprp2McFb-qo_qkYEraTnoXSoPsOc",
+    "vip_02": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJ1c2VyX2lkIjoyMiwidG9rZW5fdHlwZSI6ImFjY2VzcyIsImlzcyI6ImJhbmstcXVldWUiLCJzdWIiOiIyMiIsImV4cCI6MTc5NjY2MzUxOCwiaWF0IjoxNzk2NjYyNjE4fQ.mUlE8oUxAFtgW7FQLWe7zJLtAGLnaobaVqZlplfOehU",
+    "cust_06": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJ1c2VyX2lkIjoyMywidG9rZW5fdHlwZSI6ImFjY2VzcyIsImlzcyI6ImJhbmstcXVldWUiLCJzdWIiOiIyMyIsImV4cCI6MTc5NjY2NDAyMywiaWF0IjoxNzk2NjYzMTIzfQ.Wm6T-ehOUlkB_zskNZ92pnHYzlr7RK1lOWWpuTbQSeQ"
+  },
+  "snapshot": {
+    "queues": {
+      "normal": {
+        "waiting": 4,
+        "tickets": [
+          "A0001",
+          "A0002",
+          "A0003",
+          "A0004"
+        ]
+      },
+      "vip": {
+        "waiting": 1,
+        "tickets": [
+          "V0001"
+        ]
+      }
+    },
+    "windows": [
+      {
+        "id": 1,
+        "name": "1号窗口",
+        "state": "IDLE",
+        "current_ticket": ""
+      },
+      {
+        "id": 2,
+        "name": "2号窗口",
+        "state": "IDLE",
+        "current_ticket": ""
+      },
+      {
+        "id": 3,
+        "name": "3号窗口",
+        "state": "IDLE",
+        "current_ticket": ""
+      },
+      {
+        "id": 9,
+        "name": "4号窗口",
+        "state": "IDLE",
+        "current_ticket": ""
+      }
+    ],
+    "stats": {
+      "avg_wait_seconds": 0,
+      "served": 0
+    }
+  }
+}

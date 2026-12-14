@@ -4,6 +4,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { useUserStore } from '@/store/modules/user'
 import { useQueueStore } from '@/store/modules/queue'
 import { connectWS, disconnectWS, isWSConnected } from '@/utils/ws'
+import { releaseAccount, touchAccount } from '@/utils/auth'
 
 const router = useRouter()
 const route = useRoute()
@@ -58,19 +59,33 @@ onMounted(() => {
     (data) => queue.handleCalledEvent(data, user.profile?.id ?? 0),
   )
 
+  // 标签页关掉时浏览器不会通知其它标签页，关闭前主动释放一次占用。
+  // 没来得及执行也没关系，占用表 20 秒没有心跳就会自动过期。
+  // 事件对象会被当成第一个参数传进来，这里包一层，避免被误认成用户名。
+  window.addEventListener('beforeunload', handleUnload)
+
   timer = window.setInterval(() => {
     live.value = isWSConnected()
     // 定时轮询只在 WebSocket 断开时生效，避免两种通道同时打接口。
     if (!live.value) {
       void queue.refresh()
     }
+    // 心跳让登录页知道这个标签页还开着，同角色自动分配才不会撞到同一个人。
+    touchAccount()
   }, 5000)
   live.value = isWSConnected()
 })
 
+// handleUnload 在标签页关闭时释放账号占用。
+function handleUnload(): void {
+  releaseAccount()
+}
+
 // leave 在应用销毁时清掉兜底定时器与连接。
 function leave(): void {
   window.clearInterval(timer)
+  window.removeEventListener('beforeunload', handleUnload)
+  releaseAccount()
   disconnectWS()
 }
 
@@ -130,10 +145,14 @@ function handleCommand(command: string): void {
 
           <el-dropdown v-if="user.token" trigger="click" @command="handleCommand">
             <button class="user-chip" type="button">
-              <span class="avatar">{{ user.username.slice(0, 1).toUpperCase() }}</span>
+              <!-- 有 token 但资料拉不回来（账号被禁用或登录失效）时，
+                   胶囊不能空着，否则页头看起来像坏了 -->
+              <span class="avatar">
+                {{ user.username ? user.username.slice(0, 1).toUpperCase() : '?' }}
+              </span>
               <span class="user-meta">
-                <span class="user-name">{{ user.username }}</span>
-                <span class="user-role">{{ roleLabel }}</span>
+                <span class="user-name">{{ user.username || '身份待确认' }}</span>
+                <span class="user-role">{{ user.profile ? roleLabel : '请重新登录' }}</span>
               </span>
               <el-icon class="chevron"><ArrowDown /></el-icon>
             </button>

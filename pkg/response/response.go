@@ -102,8 +102,19 @@ func DomainError(c *gin.Context, err error) {
 		ErrorWithCode(c, http.StatusConflict, CodeConflict, "当前排队人数超过新容量，请等队列消化后再调整")
 	case errors.Is(err, domain.ErrLastWindow):
 		ErrorWithCode(c, http.StatusConflict, CodeConflict, "至少要保留一个窗口")
-	case errors.Is(err, domain.ErrWindowBusy), errors.Is(err, domain.ErrWindowNotIdle), errors.Is(err, domain.ErrWindowNotBusy), errors.Is(err, domain.ErrWindowNotPaused), errors.Is(err, domain.ErrNotTicketOwner):
-		ErrorWithCode(c, http.StatusConflict, CodeConflict, "当前窗口或号票状态不允许该操作")
+	// 五种状态错误分开映射，用户看到提示就能知道该完成、该恢复还是该换窗口。
+	case errors.Is(err, domain.ErrWindowBusy):
+		ErrorWithCode(c, http.StatusConflict, CodeConflict, "窗口正在办理业务，请先完成")
+	case errors.Is(err, domain.ErrWindowNotIdle):
+		ErrorWithCode(c, http.StatusConflict, CodeConflict, "窗口不是空闲状态，无法叫号")
+	case errors.Is(err, domain.ErrWindowNotBusy):
+		ErrorWithCode(c, http.StatusConflict, CodeConflict, "窗口没有正在办理的业务")
+	case errors.Is(err, domain.ErrWindowNotPaused):
+		ErrorWithCode(c, http.StatusConflict, CodeConflict, "窗口未暂停，无需恢复")
+	case errors.Is(err, domain.ErrWindowAlreadyPaused):
+		ErrorWithCode(c, http.StatusConflict, CodeConflict, "窗口已暂停，无需重复操作")
+	case errors.Is(err, domain.ErrNotTicketOwner):
+		ErrorWithCode(c, http.StatusForbidden, CodeForbidden, "只能操作自己的号票")
 	default:
 		ErrorWithCode(c, http.StatusInternalServerError, CodeInternal, "服务内部错误")
 	}

@@ -16,6 +16,10 @@ const emptySnapshot: QueueSnapshot = {
   },
   windows: [],
   stats: { avg_wait_seconds: 0, served: 0 },
+  ring: {
+    normal: { capacity: 0, size: 0, head: 0, slots: [] },
+    vip: { capacity: 0, size: 0, head: 0, slots: [] },
+  },
 }
 
 // 队列运行态。version 只增不减，旧包直接丢弃。

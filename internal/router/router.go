@@ -141,7 +141,7 @@ func New(deps Deps) (*gin.Engine, error) {
 	customers.POST("/tickets/:ticket_no/insert", queueHandler.Insert)
 
 	// 叫号台只放行柜员与管理员。
-	// 管理员兼有柜员能力，是为了演示时不用来回切账号。
+	// 管理员兼有柜员能力
 	teller := auth.Group("/teller", middleware.RequireRoles(domain.RoleTeller, domain.RoleAdmin))
 	teller.POST("/windows/:id/call", queueHandler.Call)
 	teller.POST("/windows/:id/complete", queueHandler.Complete)

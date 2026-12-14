@@ -76,19 +76,22 @@ func (q *ringQueue) InsertFront(ticketNo string) bool {
 }
 
 // Remove 按编号删除队列中第一个匹配项。
-// 通过搬动后续元素保持相对顺序，课程规模下 O(n) 代价可以接受。
+// 通过搬动后续元素保持相对顺序，O(n) 代价。
 // 返回 false 表示编号不在队列里，调用方据此判断是否回滚。
 func (q *ringQueue) Remove(ticketNo string) bool {
 	for i := 0; i < q.size; i++ {
 		index := (q.head + i) % len(q.items)
+		// 从头往尾扫，找到第一个票号匹配的位置就停下来，进入删除逻辑。
 		if q.items[index] != ticketNo {
 			continue
 		}
 		for j := i + 1; j < q.size; j++ {
 			from := (q.head + j) % len(q.items)
 			to := (q.head + j - 1) % len(q.items)
+			// 把 j 位置的元素搬到 j-1，等于跳过被删的那一个。
 			q.items[to] = q.items[from]
 		}
+		// 有效区间缩短一格，原来最后一个有效元素的位置清空。
 		tail := (q.head + q.size - 1) % len(q.items)
 		q.items[tail] = ""
 		q.size--

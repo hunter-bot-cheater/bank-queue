@@ -1,0 +1,730 @@
+{
+  "info": {
+    "_postman_id": "b1f0c0d4-6a7e-4f5e-9c1a-bankqueue0001",
+    "name": "银行排队叫号系统 - 多角色联动",
+    "description": "本地联调用集合。按「认证 → 客户取号 → 柜员叫号 → 管理员配置」的顺序执行，令牌会自动写进集合变量。\n\n使用前把环境里的 base_url 指向后端地址（默认 http://127.0.0.1:8080），并确认 scripts/init.sql 已执行、后端与 MySQL、Redis 已启动。\n\n注意：每个登录请求会把 token 写进不同的集合变量，四个角色互不覆盖，因此可以在一次 Runner 里连续跑完整个联动。",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    { "key": "base_url", "value": "http://127.0.0.1:8080" },
+    { "key": "demo_password", "value": "12345678" },
+    { "key": "vip_code", "value": "j9IG4Wpd4AKCqKSV" },
+    { "key": "teller_code", "value": "PM2dtVKm3TwJ9y1D" },
+    { "key": "admin_code", "value": "NcE5UkbPVNt53QJZ" },
+    { "key": "token_customer", "value": "" },
+    { "key": "token_vip", "value": "" },
+    { "key": "token_teller", "value": "" },
+    { "key": "token_admin", "value": "" },
+    { "key": "uid_customer", "value": "" },
+    { "key": "uid_vip", "value": "" },
+    { "key": "rid_customer", "value": "" },
+    { "key": "ticket_customer", "value": "" },
+    { "key": "ticket_vip", "value": "" },
+    { "key": "window_id", "value": "1" }
+  ],
+  "item": [
+    {
+      "name": "0 认证",
+      "item": [
+        {
+          "name": "登录 - 普通客户 cust_01",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const body = pm.response.json();",
+                  "pm.test('登录成功', function () { pm.expect(body.code).to.eql(0); });",
+                  "pm.test('角色为 normal', function () { pm.expect(body.data.user.role).to.eql('normal'); });",
+                  "pm.collectionVariables.set('token_customer', body.data.access_token);",
+                  "pm.collectionVariables.set('uid_customer', body.data.user.id);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"username\": \"cust_01\",\n  \"password\": \"{{demo_password}}\"\n}"
+            },
+            "url": { "raw": "{{base_url}}/api/login", "host": ["{{base_url}}"], "path": ["api", "login"] }
+          }
+        },
+        {
+          "name": "登录 - VIP vip_01",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const body = pm.response.json();",
+                  "pm.test('登录成功', function () { pm.expect(body.code).to.eql(0); });",
+                  "pm.test('角色为 vip', function () { pm.expect(body.data.user.role).to.eql('vip'); });",
+                  "pm.collectionVariables.set('token_vip', body.data.access_token);",
+                  "pm.collectionVariables.set('uid_vip', body.data.user.id);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"username\": \"vip_01\",\n  \"password\": \"{{demo_password}}\"\n}"
+            },
+            "url": { "raw": "{{base_url}}/api/login", "host": ["{{base_url}}"], "path": ["api", "login"] }
+          }
+        },
+        {
+          "name": "登录 - 柜员 teller_01",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const body = pm.response.json();",
+                  "pm.test('登录成功', function () { pm.expect(body.code).to.eql(0); });",
+                  "pm.test('角色为 teller', function () { pm.expect(body.data.user.role).to.eql('teller'); });",
+                  "pm.collectionVariables.set('token_teller', body.data.access_token);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"username\": \"teller_01\",\n  \"password\": \"{{demo_password}}\"\n}"
+            },
+            "url": { "raw": "{{base_url}}/api/login", "host": ["{{base_url}}"], "path": ["api", "login"] }
+          }
+        },
+        {
+          "name": "登录 - 管理员 admin_01",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const body = pm.response.json();",
+                  "pm.test('登录成功', function () { pm.expect(body.code).to.eql(0); });",
+                  "pm.test('角色为 admin', function () { pm.expect(body.data.user.role).to.eql('admin'); });",
+                  "pm.collectionVariables.set('token_admin', body.data.access_token);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"username\": \"admin_01\",\n  \"password\": \"{{demo_password}}\"\n}"
+            },
+            "url": { "raw": "{{base_url}}/api/login", "host": ["{{base_url}}"], "path": ["api", "login"] }
+          }
+        },
+        {
+          "name": "当前用户 /users/me",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{token_customer}}" }],
+            "url": { "raw": "{{base_url}}/api/users/me", "host": ["{{base_url}}"], "path": ["api", "users", "me"] }
+          }
+        },
+        {
+          "name": "注册 - 普通客户（随机用户名）",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.collectionVariables.set('new_username', 'cust_' + Date.now());"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"username\": \"{{new_username}}\",\n  \"password\": \"{{demo_password}}\",\n  \"role\": \"normal\"\n}"
+            },
+            "url": { "raw": "{{base_url}}/api/register", "host": ["{{base_url}}"], "path": ["api", "register"] }
+          }
+        },
+        {
+          "name": "注册 - VIP（口令）",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": ["pm.collectionVariables.set('new_username', 'vip_' + Date.now());"]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"username\": \"{{new_username}}\",\n  \"password\": \"{{demo_password}}\",\n  \"role\": \"vip\",\n  \"invite_code\": \"{{vip_code}}\"\n}"
+            },
+            "url": { "raw": "{{base_url}}/api/register", "host": ["{{base_url}}"], "path": ["api", "register"] }
+          }
+        },
+        {
+          "name": "注册 - 柜员（口令）",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": ["pm.collectionVariables.set('new_username', 'teller_' + Date.now());"]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"username\": \"{{new_username}}\",\n  \"password\": \"{{demo_password}}\",\n  \"role\": \"teller\",\n  \"invite_code\": \"{{teller_code}}\"\n}"
+            },
+            "url": { "raw": "{{base_url}}/api/register", "host": ["{{base_url}}"], "path": ["api", "register"] }
+          }
+        },
+        {
+          "name": "注册 - 口令错误应 403",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"username\": \"teller_bad_code\",\n  \"password\": \"{{demo_password}}\",\n  \"role\": \"teller\",\n  \"invite_code\": \"wrong-code\"\n}"
+            },
+            "url": { "raw": "{{base_url}}/api/register", "host": ["{{base_url}}"], "path": ["api", "register"] }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": ["pm.test('口令错误返回 403', function () { pm.expect(pm.response.code).to.eql(403); });"]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "1 游客只读",
+      "item": [
+        {
+          "name": "队列快照（免登录）",
+          "request": {
+            "method": "GET",
+            "url": { "raw": "{{base_url}}/api/queue", "host": ["{{base_url}}"], "path": ["api", "queue"] }
+          }
+        },
+        {
+          "name": "队列底层布局",
+          "request": {
+            "method": "GET",
+            "url": { "raw": "{{base_url}}/api/queue/ring", "host": ["{{base_url}}"], "path": ["api", "queue", "ring"] }
+          }
+        },
+        {
+          "name": "窗口历史（免登录）",
+          "request": {
+            "method": "GET",
+            "url": {
+              "raw": "{{base_url}}/api/queue/windows/{{window_id}}/history",
+              "host": ["{{base_url}}"],
+              "path": ["api", "queue", "windows", "{{window_id}}", "history"]
+            }
+          }
+        },
+        {
+          "name": "今日统计",
+          "request": {
+            "method": "GET",
+            "url": { "raw": "{{base_url}}/api/queue/stats", "host": ["{{base_url}}"], "path": ["api", "queue", "stats"] }
+          }
+        }
+      ]
+    },
+    {
+      "name": "2 客户取号与插队",
+      "item": [
+        {
+          "name": "普通客户取号",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (!pm.collectionVariables.get('rid_customer')) {",
+                  "  pm.collectionVariables.set('rid_customer', 'rid-' + Date.now());",
+                  "}"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const body = pm.response.json();",
+                  "pm.test('取号成功', function () { pm.expect(body.code).to.eql(0); });",
+                  "pm.test('号码以 A 开头', function () { pm.expect(body.data.ticket_no).to.match(/^A\\d{4}$/); });",
+                  "pm.collectionVariables.set('ticket_customer', body.data.ticket_no);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Authorization", "value": "Bearer {{token_customer}}" }
+            ],
+            "body": { "mode": "raw", "raw": "{\n  \"request_id\": \"{{rid_customer}}\"\n}" },
+            "url": { "raw": "{{base_url}}/api/tickets", "host": ["{{base_url}}"], "path": ["api", "tickets"] }
+          }
+        },
+        {
+          "name": "同一 request_id 重试（幂等）",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Authorization", "value": "Bearer {{token_customer}}" }
+            ],
+            "body": { "mode": "raw", "raw": "{\n  \"request_id\": \"{{rid_customer}}\"\n}" },
+            "url": { "raw": "{{base_url}}/api/tickets", "host": ["{{base_url}}"], "path": ["api", "tickets"] }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const body = pm.response.json();",
+                  "pm.test('返回同一张票', function () { pm.expect(body.data.ticket_no).to.eql(pm.collectionVariables.get('ticket_customer')); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "同一用户再次取号应 409",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Authorization", "value": "Bearer {{token_customer}}" }
+            ],
+            "body": { "mode": "raw", "raw": "{\n  \"request_id\": \"rid-second-try\"\n}" },
+            "url": { "raw": "{{base_url}}/api/tickets", "host": ["{{base_url}}"], "path": ["api", "tickets"] }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": ["pm.test('已有号票返回 409', function () { pm.expect(pm.response.code).to.eql(409); });"]
+              }
+            }
+          ]
+        },
+        {
+          "name": "我的号票",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{token_customer}}" }],
+            "url": {
+              "raw": "{{base_url}}/api/tickets/mine",
+              "host": ["{{base_url}}"],
+              "path": ["api", "tickets", "mine"]
+            }
+          }
+        },
+        {
+          "name": "VIP 取号",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": ["pm.collectionVariables.set('rid_vip', 'rid-vip-' + Date.now());"]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const body = pm.response.json();",
+                  "pm.test('VIP 取号成功', function () { pm.expect(body.code).to.eql(0); });",
+                  "pm.collectionVariables.set('ticket_vip', body.data.ticket_no);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Authorization", "value": "Bearer {{token_vip}}" }
+            ],
+            "body": { "mode": "raw", "raw": "{\n  \"request_id\": \"{{rid_vip}}\"\n}" },
+            "url": { "raw": "{{base_url}}/api/tickets", "host": ["{{base_url}}"], "path": ["api", "tickets"] }
+          }
+        },
+        {
+          "name": "VIP 插队到队头",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Authorization", "value": "Bearer {{token_vip}}" }],
+            "url": {
+              "raw": "{{base_url}}/api/tickets/{{ticket_vip}}/insert",
+              "host": ["{{base_url}}"],
+              "path": ["api", "tickets", "{{ticket_vip}}", "insert"]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const body = pm.response.json();",
+                  "pm.test('插队成功', function () { pm.expect(body.code).to.eql(0); });",
+                  "pm.test('插队标记已置位', function () { pm.expect(body.data.insert_used).to.eql(true); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "二次插队应 409",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Authorization", "value": "Bearer {{token_vip}}" }],
+            "url": {
+              "raw": "{{base_url}}/api/tickets/{{ticket_vip}}/insert",
+              "host": ["{{base_url}}"],
+              "path": ["api", "tickets", "{{ticket_vip}}", "insert"]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": ["pm.test('插队机会已用返回 409', function () { pm.expect(pm.response.code).to.eql(409); });"]
+              }
+            }
+          ]
+        },
+        {
+          "name": "普通客户调叫号接口应 403",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Authorization", "value": "Bearer {{token_customer}}" }],
+            "url": {
+              "raw": "{{base_url}}/api/teller/windows/{{window_id}}/call",
+              "host": ["{{base_url}}"],
+              "path": ["api", "teller", "windows", "{{window_id}}", "call"]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": ["pm.test('越权返回 403', function () { pm.expect(pm.response.code).to.eql(403); });"]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "3 柜员叫号与办理",
+      "item": [
+        {
+          "name": "叫号（VIP 优先）",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Authorization", "value": "Bearer {{token_teller}}" }],
+            "url": {
+              "raw": "{{base_url}}/api/teller/windows/{{window_id}}/call",
+              "host": ["{{base_url}}"],
+              "path": ["api", "teller", "windows", "{{window_id}}", "call"]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const body = pm.response.json();",
+                  "pm.test('叫号成功', function () { pm.expect(body.code).to.eql(0); });",
+                  "pm.test('先叫到 VIP 号', function () { pm.expect(body.data.ticket_no.charAt(0)).to.eql('V'); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "休叫窗口叫号应 409",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Authorization", "value": "Bearer {{token_teller}}" }],
+            "url": {
+              "raw": "{{base_url}}/api/teller/windows/{{window_id}}/call",
+              "host": ["{{base_url}}"],
+              "path": ["api", "teller", "windows", "{{window_id}}", "call"]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": ["pm.test('窗口非空闲返回 409', function () { pm.expect(pm.response.code).to.eql(409); });"]
+              }
+            }
+          ]
+        },
+        {
+          "name": "完成业务",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Authorization", "value": "Bearer {{token_teller}}" }],
+            "url": {
+              "raw": "{{base_url}}/api/teller/windows/{{window_id}}/complete",
+              "host": ["{{base_url}}"],
+              "path": ["api", "teller", "windows", "{{window_id}}", "complete"]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const body = pm.response.json();",
+                  "pm.test('完成成功', function () { pm.expect(body.code).to.eql(0); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "暂停窗口",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Authorization", "value": "Bearer {{token_teller}}" }],
+            "url": {
+              "raw": "{{base_url}}/api/teller/windows/{{window_id}}/pause",
+              "host": ["{{base_url}}"],
+              "path": ["api", "teller", "windows", "{{window_id}}", "pause"]
+            }
+          }
+        },
+        {
+          "name": "暂停后叫号应 409",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Authorization", "value": "Bearer {{token_teller}}" }],
+            "url": {
+              "raw": "{{base_url}}/api/teller/windows/{{window_id}}/call",
+              "host": ["{{base_url}}"],
+              "path": ["api", "teller", "windows", "{{window_id}}", "call"]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": ["pm.test('暂停状态叫号返回 409', function () { pm.expect(pm.response.code).to.eql(409); });"]
+              }
+            }
+          ]
+        },
+        {
+          "name": "恢复窗口",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Authorization", "value": "Bearer {{token_teller}}" }],
+            "url": {
+              "raw": "{{base_url}}/api/teller/windows/{{window_id}}/resume",
+              "host": ["{{base_url}}"],
+              "path": ["api", "teller", "windows", "{{window_id}}", "resume"]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "4 管理员配置",
+      "item": [
+        {
+          "name": "窗口列表",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{token_admin}}" }],
+            "url": { "raw": "{{base_url}}/api/admin/windows", "host": ["{{base_url}}"], "path": ["api", "admin", "windows"] }
+          }
+        },
+        {
+          "name": "查看队列容量",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{token_admin}}" }],
+            "url": {
+              "raw": "{{base_url}}/api/admin/settings/queue",
+              "host": ["{{base_url}}"],
+              "path": ["api", "admin", "settings", "queue"]
+            }
+          }
+        },
+        {
+          "name": "调整容量为 20",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Authorization", "value": "Bearer {{token_admin}}" }
+            ],
+            "body": { "mode": "raw", "raw": "{\n  \"capacity\": 20\n}" },
+            "url": {
+              "raw": "{{base_url}}/api/admin/settings/queue",
+              "host": ["{{base_url}}"],
+              "path": ["api", "admin", "settings", "queue"]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const body = pm.response.json();",
+                  "pm.test('容量已更新', function () { pm.expect(body.data.capacity).to.eql(20); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "容量 0 应 400",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Authorization", "value": "Bearer {{token_admin}}" }
+            ],
+            "body": { "mode": "raw", "raw": "{\n  \"capacity\": 0\n}" },
+            "url": {
+              "raw": "{{base_url}}/api/admin/settings/queue",
+              "host": ["{{base_url}}"],
+              "path": ["api", "admin", "settings", "queue"]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": ["pm.test('非法容量返回 400', function () { pm.expect(pm.response.code).to.eql(400); });"]
+              }
+            }
+          ]
+        },
+        {
+          "name": "新增窗口",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": ["pm.collectionVariables.set('new_window_name', '临时窗口-' + Date.now());"]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const body = pm.response.json();",
+                  "pm.test('新增成功', function () { pm.expect(body.code).to.eql(0); });",
+                  "pm.collectionVariables.set('new_window_id', body.data.id);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Authorization", "value": "Bearer {{token_admin}}" }
+            ],
+            "body": { "mode": "raw", "raw": "{\n  \"name\": \"{{new_window_name}}\"\n}" },
+            "url": { "raw": "{{base_url}}/api/admin/windows", "host": ["{{base_url}}"], "path": ["api", "admin", "windows"] }
+          }
+        },
+        {
+          "name": "删除刚建的窗口",
+          "request": {
+            "method": "DELETE",
+            "header": [{ "key": "Authorization", "value": "Bearer {{token_admin}}" }],
+            "url": {
+              "raw": "{{base_url}}/api/admin/windows/{{new_window_id}}",
+              "host": ["{{base_url}}"],
+              "path": ["api", "admin", "windows", "{{new_window_id}}"]
+            }
+          }
+        },
+        {
+          "name": "用户列表",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{token_admin}}" }],
+            "url": { "raw": "{{base_url}}/api/admin/users", "host": ["{{base_url}}"], "path": ["api", "admin", "users"] }
+          }
+        },
+        {
+          "name": "今日号票（最近 20 条）",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{token_admin}}" }],
+            "url": {
+              "raw": "{{base_url}}/api/admin/tickets?limit=20",
+              "host": ["{{base_url}}"],
+              "path": ["api", "admin", "tickets"],
+              "query": [{ "key": "limit", "value": "20" }]
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

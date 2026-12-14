@@ -9,7 +9,15 @@ import {
   type RegisterPayload,
   type UserProfile,
 } from '@/api/user'
-import { getToken, getRefreshToken, setToken, setRefreshToken, clearTokens } from '@/utils/auth'
+import {
+  getToken,
+  getRefreshToken,
+  setToken,
+  setRefreshToken,
+  clearTokens,
+  claimAccount,
+  releaseAccount,
+} from '@/utils/auth'
 import { connectWS, disconnectWS, reconnectWS } from '@/utils/ws'
 import { useQueueStore } from '@/store/modules/queue'
 
@@ -21,7 +29,8 @@ type Credentials = {
 // 登录态与当前用户资料。
 // 角色只做菜单展示，真正的权限判定在后端。
 export const useUserStore = defineStore('user', () => {
-  // token 从 localStorage 恢复，profile 需要请求 /users/me 才有。
+  // token 从 sessionStorage 恢复，profile 需要请求 /users/me 才有。
+  // 用 sessionStorage 是为了让同一浏览器的不同标签页各自持有一个账号。
   // 刷新页面后的短暂空窗里，页面不能按角色做硬跳转，只能等 fetchMe 回来。
   const token = ref(getToken())
   const profile = ref<UserProfile | null>(null)
@@ -41,6 +50,8 @@ export const useUserStore = defineStore('user', () => {
     setToken(resp.access_token)
     setRefreshToken(resp.refresh_token)
     profile.value = resp.user
+    // 把账号记到跨标签页的占用表里，登录页才能把下一个标签页分配到别的账号。
+    claimAccount(resp.user.username)
     const queue = useQueueStore()
     // 先装回调再重连，保证新连接一建立就能正确分发。
     bindQueueHandlers(queue)
@@ -66,6 +77,8 @@ export const useUserStore = defineStore('user', () => {
     try {
       const data = await getMe()
       profile.value = data
+      // 刷新页面后重新认领账号，占用表里这条记录可能已经过期被清掉了。
+      claimAccount(data.username)
       return data
     } catch {
       return null
@@ -86,7 +99,7 @@ export const useUserStore = defineStore('user', () => {
 
   // logout 撤销整条刷新链，然后清理本地状态并断开 WS。
   async function logout(): Promise<void> {
-    // 用 getRefreshToken 读票，避免 localStorage 键名改了两处不同步。
+    // 用 getRefreshToken 读票，避免存储键名改了两处不同步。
     const refresh = getRefreshToken()
     if (refresh) {
       try {
@@ -102,6 +115,8 @@ export const useUserStore = defineStore('user', () => {
   // 供拦截器在刷新失败时调用，避免请求层反向依赖 store 的异步方法。
   // 请求拦截器在刷新失败时调用它，避免循环依赖。
   function resetToken(): void {
+    // 先按用户名释放占用，再清资料，否则释放时拿不到是谁。
+    releaseAccount(profile.value ? profile.value.username : '')
     token.value = ''
     profile.value = null
     clearTokens()

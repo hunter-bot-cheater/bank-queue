@@ -4,8 +4,8 @@ import { useRouter } from 'vue-router'
 import { ElMessage, ElNotification } from 'element-plus'
 import QueueCard from '@/components/QueueCard.vue'
 import RingBufferView from '@/components/RingBufferView.vue'
-import { takeNumber, insertTicket, getRingState, getWindowHistory } from '@/api/queue'
-import type { RingSnapshot, WindowLogView, WindowView } from '@/api/queue'
+import { takeNumber, insertTicket, getWindowHistory } from '@/api/queue'
+import type { WindowLogView, WindowView } from '@/api/queue'
 import { formatTime } from '@/utils/format'
 import { useQueueStore } from '@/store/modules/queue'
 import { useUserStore } from '@/store/modules/user'
@@ -15,8 +15,6 @@ const router = useRouter()
 const queue = useQueueStore()
 const user = useUserStore()
 
-// ring 只在教学区展开时才用到，拉取失败不影响取号。
-const ring = ref<RingSnapshot | null>(null)
 const vipDialog = ref(false)
 // 窗口历史用弹窗展示，任何角色都能看，接口是公开的。
 const historyDialog = ref(false)
@@ -31,11 +29,10 @@ const pending = ref(false)
 const myTicket = computed(() => queue.myTicket)
 const waiting = computed(() => queue.totalWaiting)
 
-// 正在办理的窗口，多个窗口同时叫号时按 id 排序展示，主位显示第一个。
-// 一次叫号可能同时出现在多个窗口，主位取 id 最小的那个。
-// 其余窗口在窗口区展示，主卡只强调一个号码，避免视线分散。
-const busyWindows = computed(() => {
-  const list = []
+// 所有正在办理的窗口，按快照顺序遍历，不合并成单个号码。
+// 多个窗口同时叫号时，每位客户都要能看到自己该去哪个窗口。
+const busyWindows = computed<WindowView[]>(() => {
+  const list: WindowView[] = []
   for (const item of queue.snapshot.windows) {
     if (item.state === 'BUSY' && item.current_ticket) {
       list.push(item)
@@ -43,7 +40,32 @@ const busyWindows = computed(() => {
   }
   return list
 })
-const primaryCall = computed(() => (busyWindows.value.length > 0 ? busyWindows.value[0] : null))
+
+// 叫号板把本人的号排在最前，方便一眼找到自己；其余保持窗口顺序。
+// 排序用显式循环完成，不依赖 sort 的比较函数闭包。
+const callBoard = computed<WindowView[]>(() => {
+  const mine = myTicket.value
+  if (!mine || mine.status !== 'CALLED') {
+    return busyWindows.value
+  }
+  const first: WindowView[] = []
+  const rest: WindowView[] = []
+  for (const item of busyWindows.value) {
+    if (item.current_ticket === mine.ticket_no) {
+      first.push(item)
+    } else {
+      rest.push(item)
+    }
+  }
+  const result: WindowView[] = []
+  for (const item of first) {
+    result.push(item)
+  }
+  for (const item of rest) {
+    result.push(item)
+  }
+  return result
+})
 
 // 排队位置按快照里的号码顺序算，找不到时返回 0 表示位置未知。
 // 快照每 5 秒更新一次，这个数字会跟着往前挪。
@@ -100,28 +122,34 @@ function newRequestID(): string {
   return result
 }
 
-// loadRing 拉循环队列的底层数组布局，只做展示。
-// 失败时保留上一次结果，教学面板短暂缺数据不影响取号主流程。
-async function loadRing(): Promise<void> {
-  try {
-    ring.value = await getRingState()
-  } catch {
-    // 演示面板拿不到数据不影响取号，静默保留旧值。
-  }
-}
-
 // take 在未登录时先引导登录，登录后回到大厅再点一次。
 // 不做登录后自动取号，避免用户只是想看状态却被塞一张票。
-function take(): void {
+// token 在而资料为空时先补一次 /users/me：账号被禁用会在这里拿到 403，
+// 提示交给请求拦截器统一弹出，不能按「角色不是客户」处理。
+async function take(): Promise<void> {
   if (!user.token) {
     void router.push({ path: '/login', query: { redirect: '/' } })
     return
+  }
+  if (!user.profile) {
+    const profile = await user.fetchMe()
+    if (!profile) {
+      ElMessage.warning('无法确认账号状态，请重新登录')
+      return
+    }
   }
   if (!user.isCustomer) {
     ElMessage.warning('柜员与管理员账号不参与排队')
     return
   }
-  void doTake()
+  await doTake()
+}
+
+// relogin 清掉失效票据再回登录页。
+// 资料拉不回来时页面不该显示「现在取号」，否则点下去只会再报一次错。
+function relogin(): void {
+  user.resetToken()
+  void router.push({ path: '/login', query: { redirect: '/' } })
 }
 
 async function doTake(): Promise<void> {
@@ -133,7 +161,6 @@ async function doTake(): Promise<void> {
     const ticket = await takeNumber(newRequestID())
     queue.setMyTicket(ticket)
     await queue.refreshMyTicket()
-    await loadRing()
     ElMessage.success(`取号成功，您的号码是 ${ticket.ticket_no}`)
   } catch {
     // 错误提示由请求拦截器统一弹出。
@@ -151,7 +178,6 @@ async function insert(): Promise<void> {
   try {
     await insertTicket(myTicket.value.ticket_no)
     await queue.refreshMyTicket()
-    await loadRing()
     ElMessage.success('插队成功，已排到队头')
   } catch {
     // 错误提示由请求拦截器统一弹出。
@@ -167,12 +193,13 @@ watch(
       return
     }
     if (myTicket.value && called.ticket_no === myTicket.value.ticket_no) {
-      // duration 设为 0 表示不自动关闭，叫号通知必须由用户手动确认。
+      // 提示条 8 秒后自动消失，不要求客户去点关闭。
+      // 页面中间的号票卡与叫号板仍然保留号码，提示消失也不影响找人。
       ElNotification({
         title: '轮到您了',
         message: `请前往 ${called.window}`,
         type: 'success',
-        duration: 0,
+        duration: 8000,
       })
       void queue.refreshMyTicket()
     }
@@ -192,22 +219,35 @@ watch(
   { immediate: true },
 )
 
+// 快照每次变化都同步一次本人号票。
+// 被叫号、被办结都由后台推送触发，页面不必等人手动刷新。
+// 号票已结束或还没有号票时不再请求，省掉每 5 秒一次的无效调用。
+watch(
+  () => queue.version,
+  () => {
+    if (user.role !== 'normal' && user.role !== 'vip') {
+      return
+    }
+    const ticket = myTicket.value
+    if (!ticket || ticket.status === 'DONE') {
+      return
+    }
+    void queue.refreshMyTicket()
+  },
+)
+
 // 首屏先拉一次 HTTP 快照，WebSocket 首包到达前页面不会空白。
-// loadRing 只服务教学区，失败时静默。
 onMounted(() => {
   void queue.refresh()
-  void loadRing()
 })
 
-// waitText 把秒数换成人能读的时长，超过一分钟只保留整分钟。
+// waitText 把等待秒数直接显示成秒。
+// 取整到分钟会把 49 秒和 111 秒都显示成 1、2 分钟，客户看不出差别。
 function waitText(seconds: number): string {
   if (seconds <= 0) {
     return '—'
   }
-  if (seconds < 60) {
-    return `${seconds} 秒`
-  }
-  return `${Math.round(seconds / 60)} 分钟`
+  return `${seconds} 秒`
 }
 </script>
 
@@ -217,21 +257,30 @@ function waitText(seconds: number): string {
       <div class="hero-main q-rise">
         <div class="hero-head">
           <span class="q-eyebrow">正在办理</span>
-          <span class="pulse" :class="{ idle: !primaryCall }">
+          <span class="pulse" :class="{ idle: busyWindows.length === 0 }">
             <i />
-            {{ primaryCall ? '叫号中' : '等待中' }}
+            {{ busyWindows.length > 0 ? busyWindows.length + ' 个窗口叫号中' : '等待中' }}
           </span>
         </div>
 
-        <div class="call-row">
-          <div class="call-num q-num" :class="{ empty: !primaryCall }">
-            {{ primaryCall ? primaryCall.current_ticket : '空闲' }}
+        <!-- 多个窗口同时叫号时逐个列出，号码与窗口一一对应，不合并成一条 -->
+        <div v-if="callBoard.length > 0" class="call-board" :class="{ single: callBoard.length === 1 }">
+          <div
+            v-for="item in callBoard"
+            :key="item.id"
+            class="call-item"
+            :class="{ mine: myTicket !== null && myTicket.ticket_no === item.current_ticket }"
+          >
+            <div class="call-num q-num">{{ item.current_ticket }}</div>
+            <div class="call-window">{{ item.name }}</div>
           </div>
+        </div>
+
+        <div v-else class="call-row">
+          <div class="call-num empty q-num">空闲</div>
           <div class="call-meta">
-            <div class="call-window">{{ primaryCall ? primaryCall.name : '暂无叫号' }}</div>
-            <div class="call-hint">
-              {{ primaryCall ? '请携带证件前往窗口' : '窗口空闲，取号后可在此查看进度' }}
-            </div>
+            <div class="call-window">暂无叫号</div>
+            <div class="call-hint">窗口空闲，取号后可在此查看进度</div>
           </div>
         </div>
 
@@ -280,23 +329,43 @@ function waitText(seconds: number): string {
           </el-button>
         </template>
 
+        <!-- token 还在但资料拉不回来：账号被禁用或登录失效，先让用户重新登录 -->
+        <template v-else-if="!user.profile">
+          <span class="q-eyebrow">账号状态未确认</span>
+          <h2 class="side-title">请重新登录</h2>
+          <p class="side-text">登录信息已失效或账号已被禁用，重新登录后才能取号</p>
+          <el-button type="primary" size="large" round class="side-btn" @click="relogin">
+            重新登录
+          </el-button>
+        </template>
+
         <template v-else-if="myTicket">
-          <div class="ticket-head">
-            <span class="q-eyebrow">我的号码</span>
-            <span class="ticket-state" :class="myTicket.status.toLowerCase()">
-              {{ ticketStatusLabel(myTicket.status) }}
-            </span>
-          </div>
-          <div class="ticket-no q-num">{{ myTicket.ticket_no }}</div>
-          <div class="ticket-line">
-            <span v-if="myTicket.status === 'CALLED'">
-              请前往 {{ myTicket.window_name || '窗口' }}
-            </span>
-            <span v-else-if="myTicket.status === 'WAITING'">
-              前面还有 {{ position > 1 ? position - 1 : 0 }} 人
-            </span>
-            <span v-else>本次办理已结束</span>
-          </div>
+          <!-- 被叫到时整张卡片换成醒目的叫号提示，而不是只弹一条角落通知 -->
+          <template v-if="myTicket.status === 'CALLED'">
+            <div class="ticket-head">
+              <span class="q-eyebrow">叫号通知</span>
+              <span class="ticket-state called">轮到您了</span>
+            </div>
+            <h2 class="called-title">请前往 {{ myTicket.window_name || '窗口' }}</h2>
+            <div class="ticket-no q-num">{{ myTicket.ticket_no }}</div>
+            <p class="side-text">号码保留在当前窗口，办理完成后本卡片会更新为已结束</p>
+          </template>
+
+          <template v-else>
+            <div class="ticket-head">
+              <span class="q-eyebrow">我的号码</span>
+              <span class="ticket-state" :class="myTicket.status.toLowerCase()">
+                {{ ticketStatusLabel(myTicket.status) }}
+              </span>
+            </div>
+            <div class="ticket-no q-num">{{ myTicket.ticket_no }}</div>
+            <div class="ticket-line">
+              <span v-if="myTicket.status === 'WAITING'">
+                前面还有 {{ position > 1 ? position - 1 : 0 }} 人
+              </span>
+              <span v-else>本次办理已结束</span>
+            </div>
+          </template>
           <div class="ticket-actions">
             <el-button v-if="canInsert" type="primary" round class="side-btn" @click="insert">
               优先插队
@@ -364,6 +433,7 @@ function waitText(seconds: number): string {
           <div class="window-num q-num" :class="{ empty: !item.current_ticket }">
             {{ item.current_ticket || '—' }}
           </div>
+          <div class="window-wait">平均等待 {{ waitText(item.avg_wait_seconds) }}</div>
         </button>
       </div>
     </section>
@@ -394,12 +464,8 @@ function waitText(seconds: number): string {
         </el-collapse-item>
 
         <el-collapse-item name="ring" title="循环队列内部结构">
-          <template v-if="ring">
-            <RingBufferView title="普通队列" :ring="ring.normal" />
-            <RingBufferView title="VIP 队列" :ring="ring.vip" />
-
-          </template>
-          <div v-else class="q-muted">布局加载中</div>
+          <RingBufferView title="普通队列" :ring="queue.snapshot.ring.normal" />
+          <RingBufferView title="VIP 队列" :ring="queue.snapshot.ring.vip" />
         </el-collapse-item>
       </el-collapse>
     </section>
@@ -502,6 +568,43 @@ function waitText(seconds: number): string {
   margin: 18px 0 4px;
 }
 
+/* 多个窗口同时叫号：号码与窗口成对铺开，本人号码用绿色边框突出 */
+/* 每排两个窗口，四个窗口刚好两排，号码不会被挤窄而截断 */
+.call-board {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  margin: 16px 0 2px;
+}
+
+/* 只有一个窗口在叫号时占满整行，不留下半格空白 */
+.call-board.single {
+  grid-template-columns: 1fr;
+}
+
+.call-item {
+  min-width: 0;
+  padding: 10px 16px 12px;
+  border-radius: 14px;
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.call-item.mine {
+  background: rgba(52, 199, 89, 0.14);
+  border-color: rgba(52, 199, 89, 0.55);
+}
+
+.call-board .call-num {
+  font-size: clamp(30px, 3.4vw, 46px);
+}
+
+.call-board .call-window {
+  margin-top: 2px;
+  font-size: 12px;
+  color: rgba(245, 245, 247, 0.55);
+}
+
 .call-num {
   font-size: clamp(64px, 9vw, 104px);
   font-weight: 600;
@@ -579,6 +682,15 @@ function waitText(seconds: number): string {
   font-size: 22px;
   font-weight: 600;
   letter-spacing: -0.02em;
+}
+
+/* 被叫到时用整行标题，比号码更醒目，避免只剩一条角落通知 */
+.called-title {
+  margin: 10px 0 0;
+  font-size: 24px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  color: #248a3d;
 }
 
 .side-text {
@@ -753,6 +865,12 @@ function waitText(seconds: number): string {
 }
 
 /* 空窗口用短横线占位，避免和状态标签重复说「空闲」 */
+.window-wait {
+  margin-top: 6px;
+  font-size: 11px;
+  color: var(--qb-text-tertiary);
+}
+
 .window-num.empty {
   color: var(--qb-text-tertiary);
   font-weight: 400;

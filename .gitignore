@@ -10,3 +10,15 @@ config/config.yaml
 # 本地工具的项目记忆，不进仓库
 .workbuddy/
 web/node_modules/
+
+# 报告生成过程中的中间截图与预览页，只提交最终figure与脚本
+docs/pv/
+docs/report-assets/pv/
+docs/report-assets/pages/
+docs/report-assets/pages2/
+docs/report-assets/shots/
+docs/report-assets/shots2/
+docs/report-assets/shots3/
+docs/report-assets/shots_crop/
+docs/report-assets/base_cover.docx
+docs/report-assets/backup-*.sql

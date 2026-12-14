@@ -8,8 +8,12 @@ const snapshot: QueueSnapshot = {
     normal: { waiting: 2, tickets: ['A0001', 'A0002'] },
     vip: { waiting: 1, tickets: ['V0001'] },
   },
-  windows: [{ id: 1, name: '1号窗口', state: 'IDLE', current_ticket: '' }],
+  windows: [{ id: 1, name: '1号窗口', state: 'IDLE', current_ticket: '', avg_wait_seconds: 0 }],
   stats: { avg_wait_seconds: 30, served: 1 },
+  ring: {
+    normal: { capacity: 4, size: 2, head: 0, slots: ['A0001', 'A0002', '', ''] },
+    vip: { capacity: 4, size: 1, head: 0, slots: ['V0001', '', '', ''] },
+  },
 }
 
 describe('queue store', () => {

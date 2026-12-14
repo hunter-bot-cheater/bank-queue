@@ -71,6 +71,13 @@ body,
   min-height: 100%;
 }
 
+/* 有滚动条与没有滚动条时给页面留同样的右边距。
+   叫号台切换窗口时历史条数会变，页面高度跟着变，滚动条一出现一消失
+   整个版心就会横向跳动十几像素，看着像「切换窗口整页挪了一下」。 */
+html {
+  scrollbar-gutter: stable;
+}
+
 body {
   background: var(--qb-bg);
   color: var(--qb-text);

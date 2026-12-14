@@ -46,10 +46,12 @@ type Service struct {
 	vipQueue    *ringQueue
 	windows     map[uint]*model.Window
 	// histories 按窗口 id 存定长环形缓冲，只保留最近若干条。
-	// index 用编号找号票，activeByUser 用用户找当前有效号票，两者都指向同一批指针。
+	// index 用编号找号票，activeByUser 用用户找当前有效号票（等待中或办理中），
+	// lastByUser 保存该用户当天最后一张票的视图，办理完成后仍能回显「已结束」。
 	histories    map[uint]*historyBuffer
 	index        map[string]*model.Ticket
 	activeByUser map[uint]string
+	lastByUser   map[uint]*TicketView
 
 	// 三个统计值都是增量维护，避免每次查询都扫表。
 	// Restore 时从数据库读回起点，保证重启后统计不归零。
@@ -87,6 +89,7 @@ func NewService(cfg ServiceConfig, clock Clock, store Store, sequencer Sequencer
 		histories:    make(map[uint]*historyBuffer),
 		index:        make(map[string]*model.Ticket),
 		activeByUser: make(map[uint]string),
+		lastByUser:   make(map[uint]*TicketView),
 	}, nil
 }
 
@@ -98,7 +101,7 @@ func (s *Service) WithCapacityStore(store CapacityStore) *Service {
 }
 
 // Restore 在服务启动时从数据库重建运行态。
-// 只恢复当天 WAITING 号票，已叫号与已完成的票留在数据库作为历史。
+// 恢复当天所有未结束号票：WAITING 重新入队，CALLED 只占着用户与窗口，已完成的票留在数据库作为历史。
 // 调用时机是 main 完成依赖装配之后、HTTP 服务开始监听之前。
 // 返回 error 表示启动失败，调用方应终止进程而不是带着空队列对外服务。
 func (s *Service) Restore(ctx context.Context) error {
@@ -134,14 +137,15 @@ func (s *Service) Restore(ctx context.Context) error {
 		return fmt.Errorf("restore open tickets: %w", err)
 	}
 	// 用切片元素地址建索引，避免循环变量取址导致所有指针指向同一份数据。
-	// CALLED 的票只进索引不入队：它已经在某个窗口办理，重启后要能继续完成。
+	// CALLED 的票只进索引不入队，但它同样占着用户，必须写进 activeByUser，
+	// 否则重启后这个人可以再取一张票，而原来的票还在某个窗口办理。
 	for i := range tickets {
 		ticket := tickets[i]
 		s.index[ticket.TicketNo] = &tickets[i]
+		s.activeByUser[ticket.UserID] = ticket.TicketNo
 		if ticket.Status != model.TicketWaiting {
 			continue
 		}
-		s.activeByUser[ticket.UserID] = ticket.TicketNo
 		queue := s.normalQueue
 		if ticket.Kind == model.TicketVIP {
 			queue = s.vipQueue
@@ -152,6 +156,12 @@ func (s *Service) Restore(ctx context.Context) error {
 	// 窗口停在 BUSY 却没有对应的办理中号票，说明数据已经对不上。
 	// 把它恢复成 IDLE，避免这个窗口既不能叫号也不能完成，永久卡死。
 	if err := s.repairBusyWindows(ctx); err != nil {
+		return err
+	}
+
+	// 反向的残留同样要处理：号票停在 CALLED，窗口却已经空闲。
+	// 顺序放在修复窗口之后，此时 BUSY 窗口与号票的对应关系已经是可信任的。
+	if err := s.repairOrphanCalled(ctx); err != nil {
 		return err
 	}
 
@@ -187,6 +197,37 @@ func (s *Service) repairBusyWindows(ctx context.Context) error {
 	return nil
 }
 
+// repairOrphanCalled 把「已叫号但窗口不在办理」的号票补成已完成。
+// 只在 Restore 里调用，调用方必须持有锁。
+// 典型场景是进程在叫号与完成之间退出，号票停在 CALLED、窗口已经空闲；
+// 不补的话这个人会被一张永远办不完的票挡住，既不能再取号，页面也会一直显示「轮到您了」。
+func (s *Service) repairOrphanCalled(ctx context.Context) error {
+	now := s.clock.Now()
+	for _, ticket := range s.index {
+		if ticket.Status != model.TicketCalled {
+			continue
+		}
+		window := (*model.Window)(nil)
+		if ticket.WindowID != nil {
+			window = s.windows[*ticket.WindowID]
+		}
+		if window != nil && window.State == model.WindowBusy && window.CurrentTicket == ticket.TicketNo {
+			continue
+		}
+		ticket.Status = model.TicketDone
+		ticket.CompletedAt = &now
+		if err := s.store.WithTransaction(ctx, func(tx Store) error {
+			return tx.UpdateTicket(ctx, ticket)
+		}); err != nil {
+			return fmt.Errorf("repair called ticket %s: %w", ticket.TicketNo, err)
+		}
+		delete(s.activeByUser, ticket.UserID)
+		// 留一份结束视图，重启后本人打开页面看到的是「已结束」而不是重新取号。
+		s.lastByUser[ticket.UserID] = s.ticketView(ticket)
+	}
+	return nil
+}
+
 // ensureBusinessDayLocked 在取号前把业务日期对齐到时钟的当天。
 // 只在排队现场清空时切换：还有人在等或还有窗口在办理时保持旧日期，
 // 否则号序会从 1 重来，新号票与队列里的旧号票编号相同，索引里会互相覆盖。
@@ -200,10 +241,13 @@ func (s *Service) ensureBusinessDayLocked(now time.Time) {
 	}
 	// 现场已清空，可以安全地进入新的一天。
 	// 统计从零开始，昨天数据仍在数据库里，管理端按日期还能查。
+	// 按用户记的索引也要一起清掉，否则昨天的号票会挡住今天取号。
 	s.businessDay = today
 	s.avgWait = 0
 	s.called = 0
 	s.completed = 0
+	s.activeByUser = make(map[uint]string)
+	s.lastByUser = make(map[uint]*TicketView)
 }
 
 // hasBusyWindowLocked 判断是否还有窗口在办理业务，调用方必须持有锁。
@@ -262,7 +306,7 @@ func (s *Service) TakeNumber(ctx context.Context, userID uint, role, requestID s
 		queue = s.vipQueue
 	}
 	// 队列满时直接拒绝，不触发号序自增。
-	// 提示文案由 response 层统一映射成题目要求的固定句子。
+	// 提示文案由 response 层统一映射成
 	if queue.Full() {
 		return nil, domain.ErrQueueFull
 	}
@@ -348,7 +392,8 @@ func (s *Service) Call(ctx context.Context, windowID uint) (*TicketView, error) 
 		return nil, domain.ErrQueueEmpty
 	}
 	ticket := s.index[ticketNo]
-	delete(s.activeByUser, ticket.UserID)
+	// 号票虽然离开了队列，但仍占着这个用户，直到业务办理完成才释放。
+	// 保留 activeByUser 才能让「已被叫号」的人不能重新取号，页面也能显示「轮到您了」。
 
 	now := s.clock.Now()
 	ticket.Status = model.TicketCalled
@@ -483,9 +528,13 @@ func (s *Service) Complete(ctx context.Context, windowID uint) (*TicketView, err
 
 	s.completed++
 	view := s.ticketView(ticket)
-	// 已完成的票不再需要留在内存索引里。
+	// 已完成的票不再留在内存索引里。
 	// 不清的话 index 会随当天业务量一直增长，窗口历史也不依赖它。
+	// 但要把视图留给本人回显，否则页面会在办完后跳回「取号」按钮。
 	delete(s.index, ticket.TicketNo)
+	delete(s.activeByUser, ticket.UserID)
+	// ticketView 每次都新建结构体，直接保存不会有别名问题。
+	s.lastByUser[ticket.UserID] = view
 	snapshotEvent := s.snapshotEventLocked()
 	s.mu.Unlock()
 	s.publisher.Publish(snapshotEvent)
@@ -502,11 +551,16 @@ func (s *Service) Pause(ctx context.Context, windowID uint) error {
 		s.mu.Unlock()
 		return domain.ErrWindowNotFound
 	}
-	// 暂停只允许 IDLE 窗口。
-	// BUSY 窗口还有客户在办理，暂停会让状态机无法解释当前票的归属。
-	if window.State != model.WindowIdle {
+	// 暂停只允许 IDLE 窗口，失败原因按实际状态分开返回。
+	// BUSY 窗口还有客户在办理，暂停会让状态机无法解释当前票的归属；
+	// 已暂停的窗口再点一次属于重复操作，提示「已暂停」比「不是空闲」更准确。
+	if window.State == model.WindowBusy {
 		s.mu.Unlock()
-		return domain.ErrWindowNotIdle
+		return domain.ErrWindowBusy
+	}
+	if window.State == model.WindowPaused {
+		s.mu.Unlock()
+		return domain.ErrWindowAlreadyPaused
 	}
 	window.State = model.WindowPaused
 	if err := s.store.WithTransaction(ctx, func(tx Store) error {
@@ -645,24 +699,28 @@ func (s *Service) Stats() StatsView {
 	return StatsView{AvgWaitSeconds: s.avgWait, Served: s.completed}
 }
 
-// MyTicket 返回用户当前等待中的号票，没有号票时返回 nil。
-// 已叫号或已完成的票不再出现在结果里，客户端据此隐藏取号按钮。
+// MyTicket 返回该用户当天最近的一张号票。
+// 等待中与办理中直接取活动票；业务办完后仍返回结束状态的票，
+// 客户端据此显示「本次办理已结束」，而不是立刻跳回取号按钮。
 func (s *Service) MyTicket(userID uint) *TicketView {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	ticketNo, ok := s.activeByUser[userID]
-	if !ok {
+	if ticketNo, ok := s.activeByUser[userID]; ok {
+		if ticket := s.index[ticketNo]; ticket != nil {
+			return s.ticketView(ticket)
+		}
+	}
+	last, ok := s.lastByUser[userID]
+	if !ok || last == nil {
 		return nil
 	}
-	ticket := s.index[ticketNo]
-	if ticket == nil {
-		return nil
-	}
-	return s.ticketView(ticket)
+	// 返回副本，调用方改写字段不会污染内存里保留的视图。
+	view := *last
+	return &view
 }
 
 // WindowHistory 返回某窗口最近的历史记录。
-// 结果按时间从旧到新，容量由配置的 HistoryLimit 决定。
+// 结果按时间从新到旧，最新的叫号排在最上面，容量由配置的 HistoryLimit 决定。
 func (s *Service) WindowHistory(windowID uint) []model.WindowLog {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -670,7 +728,30 @@ func (s *Service) WindowHistory(windowID uint) []model.WindowLog {
 	if buffer == nil {
 		return []model.WindowLog{}
 	}
-	return buffer.List()
+	oldest := buffer.List()
+	result := make([]model.WindowLog, 0, len(oldest))
+	for i := len(oldest) - 1; i >= 0; i-- {
+		result = append(result, oldest[i])
+	}
+	return result
+}
+
+// windowAvgWaitLocked 算某窗口最近若干次叫号的平均等待秒数。
+// 没有历史记录时返回 0，前端显示成「—」。调用方必须持有锁。
+func (s *Service) windowAvgWaitLocked(windowID uint) int64 {
+	buffer := s.histories[windowID]
+	if buffer == nil {
+		return 0
+	}
+	logs := buffer.List()
+	if len(logs) == 0 {
+		return 0
+	}
+	var total int64
+	for i := range logs {
+		total += logs[i].WaitSeconds
+	}
+	return total / int64(len(logs))
 }
 
 // AddWindow 新增窗口。
@@ -845,6 +926,11 @@ func (s *Service) snapshotLocked() QueueSnapshot {
 		},
 		Windows: make([]WindowView, 0, len(s.windows)),
 		Stats:   StatsView{AvgWaitSeconds: s.avgWait, Served: s.completed},
+		// 环形布局与队列内容在同一把锁下取值，前端各页面看到的是同一时刻的状态。
+		Ring: RingSnapshot{
+			Normal: toRingView(s.normalQueue),
+			VIP:    toRingView(s.vipQueue),
+		},
 	}
 	// 窗口在内存里用 map 存，快照按 id 升序输出。
 	// 前端拿到稳定顺序后不会因 map 遍历而闪烁，也不依赖前端再排一次。
@@ -858,10 +944,11 @@ func (s *Service) snapshotLocked() QueueSnapshot {
 	for _, id := range ids {
 		window := s.windows[id]
 		snapshot.Windows = append(snapshot.Windows, WindowView{
-			ID:            window.ID,
-			Name:          window.Name,
-			State:         window.State,
-			CurrentTicket: window.CurrentTicket,
+			ID:             window.ID,
+			Name:           window.Name,
+			State:          window.State,
+			CurrentTicket:  window.CurrentTicket,
+			AvgWaitSeconds: s.windowAvgWaitLocked(id),
 		})
 	}
 	return snapshot

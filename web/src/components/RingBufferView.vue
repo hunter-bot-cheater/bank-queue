@@ -46,7 +46,7 @@ const tail = computed(() => {
       >
         <span class="idx q-num">{{ cell.index }}</span>
         <span class="val q-num">{{ cell.value || '空' }}</span>
-        <span v-if="cell.isHead" class="mark">HEAD</span>
+        <span v-if="cell.isHead" class="mark">▲</span>
       </div>
     </div>
 
@@ -150,17 +150,15 @@ const tail = computed(() => {
   color: #fff;
 }
 
-/* HEAD 标签贴在格子右上角，比单独一行图例更直观 */
+/* 队头用格子上方的小三角标出，不遮挡格子里的下标与号码 */
 .mark {
   position: absolute;
-  top: -7px;
-  right: 6px;
-  padding: 1px 5px;
-  border-radius: 6px;
-  background: var(--qb-text);
-  color: #fff;
+  top: -10px;
+  left: 50%;
+  transform: translateX(-50%);
   font-size: 8px;
-  letter-spacing: 0.06em;
+  line-height: 1;
+  color: var(--qb-blue);
 }
 
 .legend {

@@ -10,11 +10,13 @@ export interface QueueView {
 }
 
 // WindowView 是窗口的实时状态，current_ticket 为空表示没有在办理。
+// avg_wait_seconds 是最近若干次叫号的平均等待时长，为 0 表示还没有样本。
 export interface WindowView {
   id: number
   name: string
   state: string
   current_ticket: string
+  avg_wait_seconds: number
 }
 
 // StatsView 是当日累计统计，平均等待按已完成的号票计算。
@@ -32,6 +34,8 @@ export interface QueueSnapshot {
   }
   windows: WindowView[]
   stats: StatsView
+  // ring 与 queues 同属一份快照，各页面看到的底层布局因此始终一致
+  ring: RingSnapshot
 }
 
 // RingView 是循环队列的底层数组布局，用于界面上的数据结构演示。
@@ -68,7 +72,8 @@ export function getQueue(): Promise<QueueSnapshot> {
   return request({ url: '/queue', method: 'GET', quiet: true })
 }
 
-// getRingState 拉两条队列的底层数组布局。
+// getRingState 单独拉两条队列的底层数组布局。
+// 快照里已经带了 ring，页面优先用它；这个接口保留给调试与脚本使用。
 export function getRingState(): Promise<RingSnapshot> {
   return request({ url: '/queue/ring', method: 'GET', quiet: true })
 }
@@ -96,6 +101,9 @@ export function insertTicket(ticketNo: string): Promise<TicketView> {
 }
 
 export interface WindowLogView {
+  // id 是窗口历史表主键，表格行键用它而不是号码。
+  // 同一窗口里同一个号码可能被叫到多次（不同日期或重试），用号码做行键会撞。
+  id: number
   ticket_no: string
   ticket_kind: string
   wait_seconds: number

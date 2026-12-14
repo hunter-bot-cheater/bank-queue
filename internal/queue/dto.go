@@ -11,11 +11,13 @@ type QueueView struct {
 
 // WindowView 是单个窗口对外的状态。
 // state 取 IDLE、BUSY、PAUSED 三者之一，前端据此决定按钮是否可用。
+// AvgWaitSeconds 是该窗口最近若干次叫号的平均等待时长，用于大厅窗口卡与柜员台。
 type WindowView struct {
-	ID            uint   `json:"id"`
-	Name          string `json:"name"`
-	State         string `json:"state"`
-	CurrentTicket string `json:"current_ticket"`
+	ID             uint   `json:"id"`
+	Name           string `json:"name"`
+	State          string `json:"state"`
+	CurrentTicket  string `json:"current_ticket"`
+	AvgWaitSeconds int64  `json:"avg_wait_seconds"`
 }
 
 // StatsView 是排队统计。
@@ -26,11 +28,13 @@ type StatsView struct {
 }
 
 // QueueSnapshot 是广播给所有连接的状态快照。
-// 号码、窗口与统计都在这里，登录用户的定向事件单独发送。
+// 号码、窗口、统计与两条队列的底层布局都在这里，登录用户的定向事件单独发送。
+// Ring 与 Queues 来自同一把锁下的同一时刻，前端不再单独轮询，多个页面看到的布局一致。
 type QueueSnapshot struct {
 	Queues  QueueSnapshotQueues `json:"queues"`
 	Windows []WindowView        `json:"windows"`
 	Stats   StatsView           `json:"stats"`
+	Ring    RingSnapshot        `json:"ring"`
 }
 
 // QueueSnapshotQueues 汇总普通与 VIP 两条队列。

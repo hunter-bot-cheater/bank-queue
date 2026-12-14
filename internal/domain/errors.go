@@ -48,6 +48,9 @@ var (
 	ErrWindowNotBusy = errors.New("window is not busy")
 	// ErrWindowNotPaused 表示窗口未处于暂停状态。
 	ErrWindowNotPaused = errors.New("window is not paused")
+	// ErrWindowAlreadyPaused 表示窗口已经在暂停中。
+	// 与 ErrWindowNotIdle 分开，暂停失败时不能提示「无法叫号」。
+	ErrWindowAlreadyPaused = errors.New("window is already paused")
 	// ErrNotVIP 表示非 VIP 用户尝试插队。
 	ErrNotVIP = errors.New("only vip customers can insert")
 	// ErrInsertUsed 表示 VIP 已经用过插队机会。

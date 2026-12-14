@@ -32,11 +32,11 @@ const REFRESH_KEY = 'bank_queue_refresh_token'
 describe('request 拦截器', () => {
   beforeEach(() => {
     setActivePinia(createPinia())
-    localStorage.clear()
+    sessionStorage.clear()
   })
 
   afterEach(() => {
-    localStorage.clear()
+    sessionStorage.clear()
     vi.restoreAllMocks()
   })
 
@@ -48,8 +48,8 @@ describe('request 拦截器', () => {
   })
 
   it('401 后自动刷新并重放原请求', async () => {
-    localStorage.setItem(TOKEN_KEY, 'old-token')
-    localStorage.setItem(REFRESH_KEY, 'old-refresh')
+    sessionStorage.setItem(TOKEN_KEY, 'old-token')
+    sessionStorage.setItem(REFRESH_KEY, 'old-refresh')
 
     let refreshCalls = 0
     httpClient.defaults.adapter = (config) => {
@@ -78,8 +78,8 @@ describe('request 拦截器', () => {
   })
 
   it('并发 401 只触发一次刷新', async () => {
-    localStorage.setItem(TOKEN_KEY, 'old-token')
-    localStorage.setItem(REFRESH_KEY, 'old-refresh')
+    sessionStorage.setItem(TOKEN_KEY, 'old-token')
+    sessionStorage.setItem(REFRESH_KEY, 'old-refresh')
 
     let refreshCalls = 0
     httpClient.defaults.adapter = (config) => {
