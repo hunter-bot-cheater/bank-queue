@@ -39,6 +39,11 @@ const routes: RouteRecordRaw[] = [
     component: () => import('@/views/admin/index.vue'),
     meta: { title: '管理后台' },
   },
+  {
+    // 手输错误的地址时回到大厅，避免顶栏还在、内容区一片空白。
+    path: '/:pathMatch(.*)*',
+    redirect: '/',
+  },
 ]
 
 // history 模式去掉地址栏的井号。

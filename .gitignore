@@ -22,3 +22,5 @@ docs/report-assets/shots3/
 docs/report-assets/shots_crop/
 docs/report-assets/base_cover.docx
 docs/report-assets/backup-*.sql
+docs/backup-*.sql
+scripts/seed_history.sql

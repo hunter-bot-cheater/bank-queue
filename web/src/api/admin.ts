@@ -37,7 +37,9 @@ export function updateStatus(id: number, status: string): Promise<AdminUser> {
 
 // AdminTicket 是号票记录，completed_at 为空表示还没办完。
 // window_id 在未叫号时为 0，前端不直接展示这个字段。
+// id 是表格 row-key 用的主键，号码按天重置，跨天查询时不能拿 ticket_no 当唯一键。
 export interface AdminTicket {
+  id: number
   ticket_no: string
   kind: string
   status: string

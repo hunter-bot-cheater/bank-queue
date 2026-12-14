@@ -14,7 +14,9 @@ type UserView struct {
 
 // TicketRecordView 是管理端看到的号票记录。
 // 只暴露核对需要的字段，user_id 与 request_id 属于内部标识，不返回给前端。
+// id 必须返回：号码按天重置，跨天查询时 ticket_no 会重复，表格的 row-key 只能用它。
 type TicketRecordView struct {
+	ID          uint   `json:"id"`
 	TicketNo    string `json:"ticket_no"`
 	Kind        string `json:"kind"`
 	Status      string `json:"status"`
@@ -42,6 +44,7 @@ type StatusRequest struct {
 // 时间统一格式化成秒级字符串，未发生的节点留空。
 func toTicketRecordView(ticket *model.Ticket) TicketRecordView {
 	view := TicketRecordView{
+		ID:          ticket.ID,
 		TicketNo:    ticket.TicketNo,
 		Kind:        ticket.Kind,
 		Status:      ticket.Status,

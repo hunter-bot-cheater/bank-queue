@@ -38,7 +38,7 @@ const pending = ref(0)
 // 号票查询条件。日期默认当天，页面上的「当日号票」才不会把历史记录算进来。
 // 改成其它日期后，概览数字与表格一起变成那一天的记录。
 // 条数上限 200 只影响表格一次能看到多少，不影响当天的排队业务量。
-const ticketQuery = reactive({ date: formatDate(new Date()), limit: 200 })
+const ticketQuery = reactive({ date: formatDate(new Date()), limit: 500 })
 
 // ticketScopeLabel 让概览卡的字面跟着筛选日期走。
 // 查历史日期时仍写「当日号票」会误导，改成「该日号票」。
@@ -414,7 +414,7 @@ watch(allowed, (ok) => {
           />
           <el-button type="primary" round @click="loadTickets">查询</el-button>
         </div>
-        <el-table :data="ticketRows" size="small" row-key="ticket_no">
+        <el-table :data="ticketRows" size="small" row-key="id">
           <el-table-column prop="ticket_no" label="号码" width="110" />
           <el-table-column label="种类" width="100">
             <template #default="{ row }">{{ ticketKindLabel(row.kind) }}</template>
