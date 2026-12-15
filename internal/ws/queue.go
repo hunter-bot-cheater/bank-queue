@@ -77,6 +77,7 @@ func (h *QueueHandler) Queue(c *gin.Context) {
 		}
 	}
 
+	// HTTP 握手成功后连接升级为 WebSocket，后续读写都走 ws 帧而不是 JSON 响应体。
 	conn, err := h.upgrader.Upgrade(c.Writer, c.Request, nil)
 	if err != nil {
 		slog.ErrorContext(c.Request.Context(), "upgrade queue websocket", "error", err)
